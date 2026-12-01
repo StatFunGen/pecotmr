@@ -920,15 +920,18 @@ causalInferencePipeline <- function(
 }
 
 # The cells of `cells` (.weightCells()) `weightSelectionParam` keeps. Its
-# `jointAxes` narrows them to the kinds of joint fit it names, whose CV must
-# record the metrics the choice reads (.assertCvMetricsRecorded()), and its
-# cutoffs bound every choice; then "best" keeps each gene's best weight set
-# (.bestCellIn()), "all" every set, and named methods those. A name the cells
-# do not hold is an error, as a misspelling would otherwise score nothing.
+# `jointAxes` and any named methods narrow the candidates before CV metrics
+# are checked and cutoffs applied. A method name the candidates do not hold
+# is an error. "best" keeps each gene's best eligible weight set
+# (.bestCellIn()); "all" and named methods keep every eligible set.
 # @noRd
 .selectWeightCells <- function(cells, weightSelectionParam, caller) {
     methods <- weightSelectionParam$methods
     kept <- .cellsOfKinds(cells, weightSelectionParam$jointAxes, caller)
+    if (!identical(methods, "best") && !identical(methods, "all")) {
+        .assertCellMethods(methods, kept$method, caller)
+        kept <- kept[is_in(kept$method, methods), ]
+    }
     .assertCvMetricsRecorded(kept, weightSelectionParam, caller)
     eligible <- .cellsByGene(
         select(kept, -any_of("cvNames")),
@@ -936,14 +939,10 @@ causalInferencePipeline <- function(
         cutoff = weightSelectionParam$cutoff,
         pvalCutoff = weightSelectionParam$pvalCutoff
     )
-    if (identical(methods, "all")) {
-        return(eligible)
-    }
     if (identical(methods, "best")) {
         return(.cellsByGene(eligible, .bestCellIn))
     }
-    .assertCellMethods(methods, kept$method, caller)
-    eligible[is_in(eligible$method, methods), ]
+    eligible
 }
 
 # The weight sets of the kinds of joint fit `jointAxes` names (.jointKinds()),
