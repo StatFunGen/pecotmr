@@ -893,6 +893,28 @@ test_that("jointAxes keeps the weight sets of the kinds it names", {
     )
 })
 
+test_that("the CV metric check reads only the requested methods", {
+    cells <- tibble(
+        study = "S",
+        context = "c1",
+        trait = "G",
+        method = c("lasso", "susie"),
+        rsq = c(0.3, NA_real_),
+        pval = 0.01,
+        zero = FALSE,
+        cvNames = list("rsq", "adj_rsq")
+    )
+    pick <- function(methods) {
+        choice <- WeightSelectionParam(methods = methods, cutoff = 0.01)
+        pecotmr:::.selectWeightCells(cells, choice, "f()")
+    }
+    expect_equal(pick("lasso")$method, "lasso")
+    expect_error(pick("susie"), "1 of 1 weight sets record")
+    expect_error(pick("ridge"), "names ridge, which the weights do not hold")
+    expect_error(pick("best"), "1 of 2 weight sets record")
+    expect_error(pick("all"), "1 of 2 weight sets record")
+})
+
 test_that("the CV metric check reads only the kinds jointAxes keeps", {
     # The joint fit's CV records adj_rsq alone; each gene's own fits record
     # rsq too.
