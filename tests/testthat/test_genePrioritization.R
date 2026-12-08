@@ -129,7 +129,12 @@ context("genePrioritization")
         res = causalInferencePipeline(
             gwas,
             twasWeights = tw,
-            weightSelectionParam = WeightSelectionParam(methods = "all")
+            # Every gene scored: the selection gates are not under test.
+            weightSelectionParam = WeightSelectionParam(
+                methods = "all",
+                cutoff = 0,
+                pvalCutoff = Inf
+            )
         ),
         features = .gp_features()
     )

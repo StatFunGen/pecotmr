@@ -358,7 +358,7 @@ test_that("causalInferencePipeline fills MR fields given both inputs", {
     mc[mc$analysis == a, ]
 }
 
-test_that("MR runs for every fine-mapping row, whatever TWAS chose", {
+test_that("MR runs for every fine-mapping row with a TWAS row", {
     local_mocked_bindings(
         .handleDosage = .cip_mockExtractor(),
         .package = "pecotmr"
@@ -385,14 +385,14 @@ test_that("MR runs for every fine-mapping row, whatever TWAS chose", {
     }
     expectFmrMr(.cip_methodsWeights("lasso", 0.5))
     expectFmrMr(.cip_methodsWeights(c("susie", "lasso"), c(0.2, 0.5)))
-    # A gene the TWAS weights do not hold still gets its MR.
+    # A gene the TWAS weights do not hold gets no MR.
     other <- causalInferencePipeline(
         gw,
         twasWeights = .cip_methodsWeights("lasso", 0.5, trait = "t9"),
         fineMappingResult = fmr
     )
     expect_equal(.cip_rowsOf(other, "twas")$trait, "t9")
-    expect_equal(.cip_rowsOf(other, "mr")$trait, "t1")
+    expect_equal(nrow(.cip_rowsOf(other, "mr")), 0L)
 })
 
 test_that("MR never reads a fine-mapping method among the TWAS weights", {
@@ -562,7 +562,7 @@ test_that("a combined row pools fits, so it names no joint group", {
     expect_true(is.na(combined$jointContexts))
 })
 
-test_that("an MR row is reported even when no TWAS row could be scored", {
+test_that("no MR row is reported when no TWAS row could be scored", {
     local_mocked_bindings(
         .handleDosage = .cip_mockExtractor(),
         .package = "pecotmr"
@@ -579,15 +579,17 @@ test_that("an MR row is reported even when no TWAS row could be scored", {
         )),
         ldReference = .cip_makeHandle()
     )
-    out <- suppressWarnings(causalInferencePipeline(
-        .cip_makeGwasSumstats(),
-        twasWeights = tw,
-        fineMappingResult = .cip_makeQtlFmr(),
-        mrParam = MrParam(pipCutoff = 0.5, pvalCutoff = 0.01)
-    ))
-    expect_equal(as.character(out$analysis), "mr")
-    # With no TWAS p-value to read, the gate does not withhold it.
-    expect_true(is.finite(out$waldRatio))
+    # With no TWAS result for the gene, there is no MR for it either, at any
+    # p-value cutoff.
+    for (cutoff in c(0.01, 1)) {
+        out <- suppressWarnings(causalInferencePipeline(
+            .cip_makeGwasSumstats(),
+            twasWeights = tw,
+            fineMappingResult = .cip_makeQtlFmr(),
+            mrParam = MrParam(pipCutoff = 0.5, pvalCutoff = cutoff)
+        ))
+        expect_length(out, 0L)
+    }
 })
 
 test_that("the MR gate reads the gene's reported TWAS p-values", {
@@ -616,8 +618,9 @@ test_that("the MR gate reads the gene's reported TWAS p-values", {
     # Withheld when the TWAS p is above the cutoff, the row still reported.
     expect_true(is.na(mrAt(twasP / 2)))
     expect_true(is.finite(mrAt(twasP * 2)))
-    # A gene with no TWAS row is not gated.
-    expect_true(is.finite(mrAt(1e-12, .cip_methodsWeights("lasso", 0.5, "t9"))))
+    # A gene with no TWAS row gets no MR row, gated or not.
+    expect_length(mrAt(1e-12, .cip_methodsWeights("lasso", 0.5, "t9")), 0L)
+    expect_length(mrAt(1, .cip_methodsWeights("lasso", 0.5, "t9")), 0L)
 })
 
 # ===========================================================================
@@ -666,9 +669,11 @@ test_that("causalInferencePipeline: combineMethods appends combined rows", {
         .handleDosage = .cip_mockExtractor(),
         .package = "pecotmr"
     )
+    # No CV to pick a best by: score both methods.
     out <- causalInferencePipeline(
         gwasSumStats = .cip_makeGwasSumstats(),
         twasWeights = tw1,
+        weightSelectionParam = WeightSelectionParam(methods = "all"),
         combineMethods = "acat"
     )
     # 2 per-tuple rows + 1 combined row = 3.
@@ -691,7 +696,7 @@ test_that(".cipZToSe: falls back to vector of 1 when maf/n are NA", {
     expect_equal(res, c(1, 1))
 })
 
-test_that("the cutoffs bound every choice; a gene with no CV keeps all", {
+test_that("the cutoffs bound every choice; a gene with no CV is ungated", {
     mkEntry <- function(rsq, pval = 0.01) {
         TwasWeightsRow(
             variantIds = sprintf("chr1:%d:A:G", 100L * (1:3)),
@@ -738,7 +743,8 @@ test_that("the cutoffs bound every choice; a gene with no CV keeps all", {
         entry = list(mkEntry(0.50, pval = 0.20), mkEntry(0.20, pval = 0.01))
     )
     expect_equal(keep(tw2, pvalCutoff = 0.05)$method, "lasso")
-    # No usable cvResult: nothing to gate or rank by, so every method stays.
+    # No usable cvResult: nothing to gate by, so every method stays, and a
+    # message says so; nor to rank by, so "best" refuses the gene.
     twss <- TwasWeights(
         studyName = rep("S", 2),
         context = rep("c1", 2),
@@ -755,13 +761,32 @@ test_that("the cutoffs bound every choice; a gene with no CV keeps all", {
             )
         )
     )
-    expect_equal(nrow(keep(twss, cutoff = 0.1)), 2L)
-    expect_equal(nrow(keep(twss)), 2L)
+    expect_message(
+        ungated <- keep(twss, methods = "all", cutoff = 0.1),
+        "f\\(\\): 1 of 1 gene\\(s\\) carry no CV r-squared"
+    )
+    expect_equal(nrow(ungated), 2L)
+    expect_error(
+        suppressMessages(keep(twss)),
+        "1 gene\\(s\\), such as G \\(S, c1\\), hold several weight sets"
+    )
+    # One set per gene needs no ranking.
+    one <- TwasWeights(
+        studyName = "S",
+        context = "c1",
+        trait = "G",
+        method = "susie",
+        entry = list(TwasWeightsRow(
+            variantIds = sprintf("chr1:%d:A:G", 100L * (1:3)),
+            weights = rep(0.1, 3)
+        ))
+    )
+    expect_equal(nrow(suppressMessages(keep(one))), 1L)
 })
 
-test_that("CV selection refuses a metric the weights do not record", {
+test_that("CV selection reads the first candidate metric recorded", {
     # Weights whose CV records adj_rsq / adj_rsq_pval but no rsq / pval, as
-    # some released FunGen-xQTL weight sets do.
+    # some released FunGen-xQTL weight sets do; others record rsq / pval only.
     mk <- function(metrics) {
         TwasWeightsRow(
             variantIds = sprintf("chr1:%d:A:G", 100L * (1:3)),
@@ -769,63 +794,78 @@ test_that("CV selection refuses a metric the weights do not record", {
             cvResult = list(metrics = metrics)
         )
     }
-    tw <- TwasWeights(
-        studyName = rep("S", 2),
-        context = rep("c1", 2),
-        trait = rep("G", 2),
-        method = c("susie", "lasso"),
-        entry = list(
-            mk(c(adj_rsq = 0.3, adj_rsq_pval = 0.01)),
-            mk(c(adj_rsq = 0.001, adj_rsq_pval = 0.5))
+    mkWeights <- function(a, b) {
+        TwasWeights(
+            studyName = rep("S", 2),
+            context = rep("c1", 2),
+            trait = rep("G", 2),
+            method = c("susie", "lasso"),
+            entry = list(mk(a), mk(b))
         )
+    }
+    tw <- mkWeights(
+        c(adj_rsq = 0.3, adj_rsq_pval = 0.01),
+        c(adj_rsq = 0.001, adj_rsq_pval = 0.5)
     )
-    keep <- function(...) {
+    keep <- function(..., x = tw) {
         choice <- WeightSelectionParam(...)
         pecotmr:::.selectWeightCells(
-            pecotmr:::.weightCells(tw, choice),
+            pecotmr:::.weightCells(x, choice),
             choice,
             "f()"
         )
     }
-    # The default metric "rsq" is not recorded: refused, not kept unfiltered.
+    # The defaults gate on adj_rsq >= 0.01 and its p < 0.05: lasso is out.
+    expect_equal(keep(methods = "all")$method, "susie")
+    expect_equal(keep()$method, "susie")
+    # Weights recording only rsq / pval fall back to them.
+    rsqOnly <- mkWeights(
+        c(rsq = 0.001, pval = 0.01),
+        c(rsq = 0.3, pval = 0.01)
+    )
+    expect_equal(keep(x = rsqOnly)$method, "lasso")
+    # Candidates the weights record none of: refused, not kept unfiltered.
     expect_error(
-        keep(methods = "all", cutoff = 0.01),
+        keep(methods = "all", metric = "rsq"),
         'metric = "rsq".*"adj_rsq"'
     )
-    expect_error(keep(), 'metric = "rsq"')
-    # A p-value gate alone reads it too: a gene with no r-squared keeps all
-    # its methods, so the gate would not apply.
-    expect_error(keep(methods = "all", pvalCutoff = 0.05), 'metric = "rsq"')
-    # Naming a recorded metric applies the cutoff: lasso (0.001) is out.
-    expect_equal(
-        keep(methods = "all", cutoff = 0.01, metric = "adj_rsq")$method,
-        "susie"
-    )
-    expect_equal(keep(metric = "adj_rsq")$method, "susie")
-    # A p-value metric the weights do not record, under a p-value cutoff.
+    # "best" reads it, and so does a p-value gate alone: a gene with no
+    # r-squared keeps all its methods, so the gate would not apply.
+    expect_error(keep(metric = "rsq", cutoff = 0, pvalCutoff = Inf), "rsq")
     expect_error(
-        keep(metric = "adj_rsq", pvalCutoff = 0.05, pvalMetric = "pval"),
-        'pvalMetric = "pval"'
+        keep(methods = "all", metric = "rsq", cutoff = 0),
+        'metric = "rsq"'
     )
-    expect_equal(
-        keep(metric = "adj_rsq", pvalCutoff = 0.05)$method,
-        "susie"
-    )
+    # A p-value metric the weights do not record, under a p-value cutoff.
+    expect_error(keep(pvalMetric = "pval"), 'pvalMetric = "pval"')
     # Several candidates are named as the vector they are.
     expect_error(
-        keep(pvalCutoff = 0.05, pvalMetric = c("pval", "p")),
-        'WeightSelectionParam(metric = "rsq", pvalMetric = c("pval", "p"))',
+        keep(pvalMetric = c("pval", "p")),
+        'WeightSelectionParam(pvalMetric = c("pval", "p"))',
+        fixed = TRUE
+    )
+    expect_error(
+        keep(metric = c("rsq", "r2")),
+        'WeightSelectionParam(metric = c("rsq", "r2"))',
         fixed = TRUE
     )
     # Neither a cutoff nor a ranking reads the metrics: nothing to check, and
     # nothing to warn about.
-    expect_equal(nrow(expect_no_warning(keep(methods = "all"))), 2L)
+    noCvRead <- expect_no_warning(
+        keep(methods = "all", metric = "rsq", cutoff = 0, pvalCutoff = Inf)
+    )
+    expect_equal(nrow(noCvRead), 2L)
     # The exported selection refuses and keeps alike.
     expect_error(
-        selectWeights(tw, WeightSelectionParam()),
+        selectWeights(tw, WeightSelectionParam(metric = "rsq")),
         '^selectWeights: WeightSelectionParam\\(metric = "rsq"\\)'
     )
-    expect_no_warning(selectWeights(tw, WeightSelectionParam(methods = "all")))
+    expect_equal(nrow(selectWeights(tw, WeightSelectionParam())), 1L)
+})
+
+test_that("WeightSelectionParam refuses an empty metric", {
+    expect_error(WeightSelectionParam(metric = character(0)), "metric")
+    expect_error(WeightSelectionParam(pvalMetric = NA_character_), "pvalMetric")
 })
 
 test_that("best passes over a method whose weights are all zero", {
@@ -908,7 +948,8 @@ test_that("the CV metric check reads only the kinds jointAxes keeps", {
         cvNames = list("adj_rsq", c("rsq", "adj_rsq"), c("rsq", "adj_rsq"))
     )
     pick <- function(...) {
-        pecotmr:::.selectWeightCells(cells, WeightSelectionParam(...), "f()")
+        choice <- WeightSelectionParam(..., metric = "rsq", pvalCutoff = Inf)
+        pecotmr:::.selectWeightCells(cells, choice, "f()")
     }
     # Leaving the joint fit out leaves its CV out of the check.
     alone <- pick(jointAxes = "none")
@@ -2248,7 +2289,7 @@ test_that("no weights clearing the cutoffs is an empty result, said once", {
     expect_match(said, "cutoff = 0.5, pvalCutoff = 0.05")
 })
 
-test_that("MR still runs when no TWAS weights clear the cutoffs", {
+test_that("MR does not run when no TWAS weights clear the cutoffs", {
     local_mocked_bindings(
         .handleDosage = .cip_mockExtractor(),
         .package = "pecotmr"
@@ -2262,8 +2303,7 @@ test_that("MR still runs when no TWAS weights clear the cutoffs", {
         ),
         "no TWAS is scored"
     )
-    expect_equal(as.character(out$analysis), "mr")
-    expect_equal(as.character(out$method), "susie")
+    expect_length(out, 0L)
 })
 
 test_that(".cipTwasTuple skips a tuple with no weights", {
@@ -2359,7 +2399,7 @@ test_that(".cipRunMr routes to the CS-aware estimator when asked", {
     expect_true(isTRUE(out$SENTINEL))
 })
 
-test_that(".cipRunMr gates on the gene's TWAS p-values, if it has any", {
+test_that(".cipRunMr gates on the gene's TWAS p-values", {
     local_mocked_bindings(
         .cipComputeMr = function(...) list(SENTINEL = TRUE),
         .package = "pecotmr"
@@ -2371,8 +2411,6 @@ test_that(".cipRunMr gates on the gene's TWAS p-values, if it has any", {
     }
     expect_true(ran(c(0.2, 0.01)))
     expect_false(ran(c(0.2, NA)))
-    # No TWAS row for the gene: nothing to gate on.
-    expect_true(ran(NULL))
     # A cutoff of 1 gates nothing.
     expect_true(ran(0.9, MrParam()))
 })
@@ -2470,7 +2508,11 @@ test_that("CV selection warns once about narrowed weights; scoring does not", {
         .fitCoverageMessages(causalInferencePipeline(
             gwasSumStats = .cip_makeGwasSumstats(),
             twasWeights = narrowed,
-            weightSelectionParam = WeightSelectionParam(methods = "all")
+            weightSelectionParam = WeightSelectionParam(
+                methods = "all",
+                cutoff = 0,
+                pvalCutoff = Inf
+            )
         )),
         0L
     )
@@ -2523,8 +2565,14 @@ test_that("WeightSelectionParam and MrParam do not overlap", {
         ),
         1L # both carry a pvalCutoff, gating different things
     )
-    expect_equal(WeightSelectionParam()$cutoff, 0)
     expect_equal(MrParam()$method, "ivwPerVariant")
+})
+
+test_that("WeightSelectionParam defaults to the legacy CV gates", {
+    choice <- WeightSelectionParam()
+    expect_equal(choice$cutoff, 0.01)
+    expect_equal(choice$pvalCutoff, 0.05)
+    expect_equal(choice$metric, c("adj_rsq", "rsq"))
 })
 
 test_that("WeightSelectionParam takes best, all, or method names", {
@@ -2669,9 +2717,10 @@ test_that("selectWeights warns about narrowed weights when it reads CV", {
     expect_length(msgs, 1L)
     expect_match(msgs, "selectWeights\\(\\)")
     expect_length(
-        .fitCoverageMessages(
-            selectWeights(narrowed, WeightSelectionParam(methods = "all"))
-        ),
+        .fitCoverageMessages(selectWeights(
+            narrowed,
+            WeightSelectionParam(methods = "all", cutoff = 0, pvalCutoff = Inf)
+        )),
         0L
     )
 })

@@ -9,9 +9,9 @@
 WeightSelectionParam(
   methods = "best",
   jointAxes = NULL,
-  cutoff = 0,
-  pvalCutoff = Inf,
-  metric = "rsq",
+  cutoff = 0.01,
+  pvalCutoff = 0.05,
+  metric = c("adj_rsq", "rsq"),
   pvalMetric = c("adj_rsq_pval", "pval")
 )
 }
@@ -19,12 +19,12 @@ WeightSelectionParam(
 \item{methods}{\code{"best"} (default), \code{"all"}, or the names of the
 methods to use. \code{"best"} takes each gene's weight set -- its method
 and kind of joint fit -- with the highest \code{metric} among those
-clearing the cutoffs whose weights are not all zero. A gene whose sets
-carry no \code{metric} keeps them all, as under \code{"all"}, there being
-nothing to rank them by; so does every gene of a source with only one
-set per gene, which then simply uses it. The choice depends on the
-weights alone, never on a GWAS study, so the two pipelines pick the same
-weight set for a gene.}
+clearing the cutoffs whose weights are not all zero. A gene with one
+set simply uses it. A gene with several sets none of which carries a
+\code{metric} is an error, there being nothing to pick one by: name the
+method (and \code{jointAxes}) to use, or use \code{"all"}. The choice
+depends on the weights alone, never on a GWAS study, so the two
+pipelines pick the same weight set for a gene.}
 
 \item{jointAxes}{Optional character vector: the kinds of joint fit whose
 weight sets are candidates, narrowing them before \code{methods} applies.
@@ -38,21 +38,24 @@ keeps only mvsusie fitted across studies. \code{NULL} (default) keeps
 every kind.}
 
 \item{cutoff}{Numeric. Minimum cross-validated r-squared a method must
-reach to be used, whatever \code{methods} is. Default \code{0} (no
-r-squared gate).}
+reach to be used, whatever \code{methods} is. Default \code{0.01}, as
+the legacy \code{twas_pipeline}; \code{0} sets no r-squared gate.}
 
 \item{pvalCutoff}{Numeric. A method is used only when its
 \code{cvResult} p-value metric is below this, whatever \code{methods}
-is. Default \code{Inf} (no gate). Where a gate is set, a method without
-the metric fails it, unless no method of its gene has the r-squared.}
+is. Default \code{0.05}; \code{Inf} sets no gate. Where a gate is set,
+a method without the metric fails it, unless no method of its gene has
+the r-squared.}
 
-\item{metric}{Character. Which \code{cvResult} metric is the r-squared
-used for the cutoff and for ranking; typically \code{"rsq"} or
-\code{"adj_rsq"}. Default \code{"rsq"}. Weights whose CV records
-metrics but not this one are refused whenever the choice reads the CV
-(a cutoff above 0, a finite \code{pvalCutoff}, or
-\code{methods = "best"}), rather than kept unfiltered: a gene with no
-r-squared keeps all its methods, so no cutoff would apply to it.}
+\item{metric}{Character vector of candidate \code{cvResult} metric names
+for the r-squared used for the cutoff and for ranking; the first one
+present in a weight set's metrics is used. Default
+\code{c("adj_rsq", "rsq")}. Weights whose CV records metrics but none
+of these are refused whenever the choice reads the CV (a cutoff above
+0, a finite \code{pvalCutoff}, or \code{methods = "best"}), rather than
+kept unfiltered. Weights with no CV at all (summary-statistic weights)
+are not gated, there being nothing to gate them by, and a message says
+how many genes went through so.}
 
 \item{pvalMetric}{Character vector of candidate \code{cvResult} metric
 names for the p-value gate; the first one present in a tuple's metrics

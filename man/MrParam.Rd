@@ -28,7 +28,8 @@ set. Default \code{0.5}. Used only by \code{"csAware"}.}
 \item{pvalCutoff}{Numeric. A gene's MR against a GWAS study is estimated
 only when one of the gene's TWAS p-values for that study is below this;
 otherwise its MR row's estimate is \code{NA}. A gene with no TWAS row for
-the study is not gated. Default \code{1} (no gate).}
+the study gets no MR row at all, whatever this is. Default \code{1} (no
+gate).}
 }
 \value{
 A \code{MrParam} object, a \code{\link{MethodParam}}.

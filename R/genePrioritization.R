@@ -371,7 +371,7 @@ genePrioritization <- function(
 # its weights record none.
 # @noRd
 .gpCvRsq <- function(source) {
-    cells <- .weightCells(source, WeightSelectionParam())
+    cells <- .weightCells(source, WeightSelectionParam(metric = "rsq"))
     set_names(cells$rsq, .cellKey(cells))
 }
 

@@ -3453,23 +3453,24 @@ effectiveN <- function(nCase, nControl) {
 # Variant-content filters (MAF / INFO / N). Pure data-frame column
 # filters; no Bioconductor genome packages needed.
 #
-# mafCutoff:  drop rows where MAF (or FRQ) < mafCutoff. Requires either
-#             column when mafCutoff > 0; errors if neither is present.
+# mafCutoff:  drop rows whose MAF (from AF, MAF or FRQ) < mafCutoff; with no
+#             frequency column the filter is skipped, with a warning.
 # infoCutoff: drop rows where INFO < infoCutoff. Requires INFO column
 #             when infoCutoff > 0.
-# nCutoff:    drop rows whose N is more than nCutoff median-absolute-
-#             deviations from the median (a 5-MAD-from-median cap on
-#             per-variant N). Set nCutoff = 0 to disable. Rows with NA N
-#             are always dropped.
+# nCutoff:    drop rows whose N is below a floor (.nFloorFor()). NULL is
+#             LDSC's default floor, the 90th percentile of N over 1.5, taken
+#             over the study's rows when the caller passes it as nFloor
+#             (.ssqcStudyNFloor()) and over this frame otherwise; a frame
+#             with no N is left alone. A number above 0 is the floor itself
+#             and requires an N; 0 disables the filter. Under a floor, rows
+#             with NA N are dropped.
 # MAF/FRQ frequency filter (frequency normalised to minor-allele frequency).
 .cfMaf <- function(df, mafCutoff) {
     if (mafCutoff <= 0) {
         return(list(df = df, dropped = NULL))
     }
-    # Single source of truth: the directional AF when present, a directionless
-    # MAF/FRQ only as fallback.
-    freqCol <- intersect(c("AF", "MAF", "FRQ"), colnames(df))[1L]
-    if (is.na(freqCol)) {
+    mafPass <- .mafPass(df, mafCutoff)
+    if (is.null(mafPass)) {
         # Skipped, not fatal: a frequency-less study can still run under a
         # default mafCutoff, and one warning says so.
         warn(str_c(
@@ -3478,15 +3479,22 @@ effectiveN <- function(nCase, nControl) {
         ))
         return(list(df = df, dropped = NULL))
     }
-    before <- nrow(df)
-    # Minor-allele frequency: min(af, 1 - af), direction-agnostic.
-    mafVals <- pmin(
-        as.numeric(df[[freqCol]]),
-        1 - as.numeric(df[[freqCol]]),
-        na.rm = FALSE
-    )
-    df <- filter(df, !is.na(mafVals) & mafVals >= mafCutoff)
-    list(df = df, dropped = before - nrow(df))
+    kept <- filter(df, mafPass)
+    list(df = kept, dropped = nrow(df) - nrow(kept))
+}
+
+# Which rows' minor-allele frequency, min(f, 1 - f), reaches mafCutoff; NULL
+# when the frame has no frequency. Single source of truth: the directional AF
+# when present, a directionless MAF/FRQ only as fallback.
+# @noRd
+.mafPass <- function(df, mafCutoff) {
+    freqCol <- intersect(c("AF", "MAF", "FRQ"), colnames(df))[1L]
+    if (is.na(freqCol)) {
+        return(NULL)
+    }
+    freq <- as.numeric(df[[freqCol]])
+    mafVals <- pmin(freq, 1 - freq)
+    !is.na(mafVals) & mafVals >= mafCutoff
 }
 
 # INFO (imputation-quality) filter.
@@ -3497,32 +3505,61 @@ effectiveN <- function(nCase, nControl) {
     if (!is_in("INFO", colnames(df))) {
         abort(".applyContentFilters: infoCutoff > 0 requires an INFO column.")
     }
-    before <- nrow(df)
-    infoVals <- as.numeric(df$INFO)
-    df <- filter(df, !is.na(infoVals) & infoVals >= infoCutoff)
-    list(df = df, dropped = before - nrow(df))
+    infoPass <- .infoPass(df, infoCutoff)
+    kept <- filter(df, infoPass)
+    list(df = kept, dropped = nrow(df) - nrow(kept))
 }
 
-# Per-variant N outlier filter (MAD-z on the sample-size column).
-.cfN <- function(df, nCutoff) {
-    if (!(nCutoff > 0 && is_in("N", colnames(df)) && nrow(df) > 0L)) {
-        return(list(df = df, dropped = NULL))
+# Which rows' INFO reaches infoCutoff.
+# @noRd
+.infoPass <- function(df, infoCutoff) {
+    infoVals <- as.numeric(df$INFO)
+    !is.na(infoVals) & infoVals >= infoCutoff
+}
+
+# Per-variant N floor (.nFloorFor()): the rows whose N is below it, or NA, go.
+# Returns the floor applied as `nFloor`, NULL when none was.
+.cfN <- function(df, nCutoff = NULL, nFloor = NULL) {
+    floorUsed <- .nFloorFor(df, nCutoff, nFloor)
+    if (is.na(floorUsed)) {
+        return(list(df = df, dropped = NULL, nFloor = NULL))
     }
-    allN <- as.numeric(df$N)
-    before <- nrow(df)
-    # A variant with no N cannot be scored against the cohort median.
-    hasN <- !is.na(allN)
-    nVals <- allN[hasN]
-    withN <- if (all(hasN)) df else filter(df, hasN)
-    madN <- if (length(nVals) > 0L) stats::mad(nVals, constant = 1) else 0
-    # A zero MAD means every retained N is identical, so no variant is an
-    # outlier and the z-score would divide by zero.
-    kept <- if (madN > 0) {
-        filter(withN, abs(nVals - stats::median(nVals)) / madN <= nCutoff)
-    } else {
-        withN
+    nVals <- as.numeric(df$N)
+    kept <- filter(df, !is.na(nVals) & nVals >= floorUsed)
+    list(df = kept, dropped = nrow(df) - nrow(kept), nFloor = floorUsed)
+}
+
+# The N floor .cfN() applies, NA for none. A number nCutoff above 0 is the
+# floor, and needs an N; 0 sets none. NULL is LDSC's default floor: `nFloor`,
+# the study's (.ssqcStudyNFloor()), else this frame's own (.defaultNFloor()),
+# and none where the frame has no N.
+# @noRd
+.nFloorFor <- function(df, nCutoff, nFloor) {
+    hasN <- is_in("N", colnames(df))
+    if (is.null(nCutoff)) {
+        if (!hasN) {
+            return(NA_real_)
+        }
+        return(nFloor %||% .defaultNFloor(as.numeric(df$N)))
     }
-    list(df = kept, dropped = before - nrow(kept))
+    if (nCutoff <= 0) {
+        return(NA_real_)
+    }
+    if (!hasN) {
+        abort(str_c(
+            ".applyContentFilters: nCutoff > 0 requires a per-variant N, a ",
+            "case/control count or a study nSample."
+        ))
+    }
+    nCutoff
+}
+
+# LDSC's default minimum N (munge_sumstats.py, process_n()): the 90th
+# percentile of N over 1.5. pandas' quantile interpolates linearly, as R's
+# default type 7 does. NA when there is no N.
+# @noRd
+.defaultNFloor <- function(n) {
+    stats::quantile(n, 0.9, na.rm = TRUE, names = FALSE) / 1.5
 }
 
 # An audit record with the unset entries omitted. An all-unset record is the
@@ -3550,18 +3587,20 @@ effectiveN <- function(nCase, nControl) {
     df,
     mafCutoff = 0,
     infoCutoff = 0,
-    nCutoff = 5
+    nCutoff = NULL,
+    nFloor = NULL
 ) {
     maf <- .cfMaf(df, mafCutoff)
     info <- .cfInfo(maf$df, infoCutoff)
-    n <- .cfN(info$df, nCutoff)
+    n <- .cfN(info$df, nCutoff, nFloor)
     list(
         df = n$df,
         audit = .qcAudit(
             mafDropped = maf$dropped,
             infoDropped = info$dropped,
             nDropped = n$dropped
-        )
+        ),
+        nFloor = n$nFloor
     )
 }
 
@@ -4060,28 +4099,14 @@ effectiveN <- function(nCase, nControl) {
 }
 
 # Default: per-variant c/c -> study c/c -> per-variant N -> study nSample.
-.resolveNEffective <- function(df, opts, lbl, f) {
+.resolveNEffective <- function(df, opts, f) {
     if (f$hasCols) {
-        if (f$hasN) {
-            .qcEmit(
-                lbl,
-                "QC track: N overridden by effective N from per-variant ",
-                "n_case/n_control."
-            )
-        }
         return(list(
             df = mutate(df, N = effectiveN(.data$N_CASE, .data$N_CONTROL)),
             nSource = "effective"
         ))
     }
     if (f$hasScalar) {
-        if (f$hasN) {
-            .qcEmit(
-                lbl,
-                "QC track: N overridden by effective N from study ",
-                "nCase/nControl."
-            )
-        }
         return(list(
             df = mutate(
                 df,
@@ -4104,10 +4129,41 @@ effectiveN <- function(nCase, nControl) {
 
 .resolveEffectiveN <- function(df, opts, lbl) {
     f <- .resolveNFlags(df, opts)
+    if (isTRUE(opts$effectiveN)) {
+        .noteNOverride(f, lbl)
+    }
+    .resolveN(df, opts, f)
+}
+
+# The N resolution itself, with no log line.
+# @noRd
+.resolveN <- function(df, opts, f = .resolveNFlags(df, opts)) {
     if (!isTRUE(opts$effectiveN)) {
         return(.resolveNRaw(df, opts, f))
     }
-    .resolveNEffective(df, opts, lbl, f)
+    .resolveNEffective(df, opts, f)
+}
+
+# Log that a case/control count overrides the entry's own N column.
+# @noRd
+.noteNOverride <- function(f, lbl) {
+    if (!f$hasN) {
+        return(invisible(NULL))
+    }
+    if (f$hasCols) {
+        .qcEmit(
+            lbl,
+            "QC track: N overridden by effective N from per-variant ",
+            "n_case/n_control."
+        )
+    } else if (f$hasScalar) {
+        .qcEmit(
+            lbl,
+            "QC track: N overridden by effective N from study ",
+            "nCase/nControl."
+        )
+    }
+    invisible(NULL)
 }
 
 # Internal: per-entry pipeline. Returns the cleaned GRanges and an audit list.
@@ -4829,7 +4885,8 @@ effectiveN <- function(nCase, nControl) {
         df,
         mafCutoff = opts$panelFilterParam$mafCutoff,
         infoCutoff = opts$sumstatsFilterParam$infoCutoff,
-        nCutoff = opts$sumstatsFilterParam$nCutoff
+        nCutoff = opts$sumstatsFilterParam$nCutoff,
+        nFloor = opts[["studyNFloor"]]
     )
     df <- cf$df
     audit <- .qcAudit(
@@ -4842,10 +4899,22 @@ effectiveN <- function(nCase, nControl) {
             nrow(df),
             " of ",
             nFiltIn,
-            " variant(s)."
+            " variant(s)",
+            .nFloorNote(cf$nFloor),
+            "."
         )
     }
     list(df = df, audit = audit)
+}
+
+# The N floor an entry's content filters applied, for their log line; empty
+# when none was.
+# @noRd
+.nFloorNote <- function(nFloor) {
+    if (is.null(nFloor)) {
+        return("")
+    }
+    str_c(" (N floor ", format(round(nFloor, 1), scientific = FALSE), ")")
 }
 
 # Derive BETA/SE from signed Z, then P from Z (re-clamping tiny P).
@@ -5465,13 +5534,23 @@ effectiveN <- function(nCase, nControl) {
 # options; the per-entry fields are derived here rather than carried over from
 # the previous entry.
 # @noRd
-.ssqcRunEntry <- function(i, sumstats, opts, refs, keys, isQtl, bounds) {
+.ssqcRunEntry <- function(
+    i,
+    sumstats,
+    opts,
+    refs,
+    keys,
+    isQtl,
+    bounds,
+    studyNFloor
+) {
     .runEntrySummaryStatsQc(
         gr = .collectionEntry(sumstats, i),
         ldReference = .dictEntryFor(keys[[i]], refs),
         opts = list_assign(
             .ssqcEntryOpts(opts, sumstats, i),
-            raissBounds = bounds[[i]]
+            raissBounds = bounds[[i]],
+            studyNFloor = studyNFloor[[i]]
         ),
         entryLabel = .ssqcEntryLabel(sumstats, i, isQtl)
     )
@@ -5592,7 +5671,8 @@ effectiveN <- function(nCase, nControl) {
         refs = pruned,
         keys = keys,
         isQtl = isQtl,
-        bounds = .ssqcRaissBounds(sumstats, opts)
+        bounds = .ssqcRaissBounds(sumstats, opts),
+        studyNFloor = .ssqcStudyNFloor(sumstats, opts)
     )
     list(
         newEntries = map(results, "gr"),
@@ -5600,6 +5680,67 @@ effectiveN <- function(nCase, nControl) {
         ldReferences = pruned,
         keys = keys
     )
+}
+
+# Each row's default N floor (.defaultNFloor()), taken over every row of its
+# tuple -- a GWAS study, or a QTL study/context/trait -- so a study split into
+# blocks has one floor, as LDSC takes its own over a whole file. It reads the
+# N each entry's QC resolves, among the variants passing the MAF and INFO
+# cutoffs, which LDSC also applies first. NA where the tuple has no N, and for
+# every row when nCutoff is set, which needs no floor computed.
+# @noRd
+.ssqcStudyNFloor <- function(sumstats, opts) {
+    n <- nrow(sumstats)
+    if (!is.null(opts$sumstatsFilterParam$nCutoff)) {
+        return(rep(NA_real_, n))
+    }
+    rowN <- map(
+        seq_len(n),
+        .ssqcEntryFilteredN,
+        sumstats = sumstats,
+        opts = opts
+    )
+    key <- .ssqcTupleKey(sumstats)
+    group <- match(key, unique(key))
+    groupFloor <- map_dbl(split(rowN, group), .defaultNFloorOfRows)
+    unname(groupFloor[group])
+}
+
+# One row's resolved N among its variants passing the MAF and INFO cutoffs,
+# as its entry's QC meets them at the N filter; empty when it has no N.
+# @noRd
+.ssqcEntryFilteredN <- function(i, sumstats, opts) {
+    mc <- S4Vectors::mcols(.collectionEntry(sumstats, i))
+    cols <- intersect(
+        c("N", "N_CASE", "N_CONTROL", "AF", "MAF", "FRQ", "INFO"),
+        colnames(mc)
+    )
+    df <- tibble(.rows = nrow(mc), !!!as.list(mc[, cols, drop = FALSE]))
+    resolved <- .resolveN(df, .ssqcEntryOpts(opts, sumstats, i))$df
+    if (!is_in("N", colnames(resolved))) {
+        return(double())
+    }
+    as.numeric(resolved$N)[.contentFilterPass(resolved, opts)]
+}
+
+# Which rows pass the MAF and INFO cutoffs the content filters apply
+# (.cfMaf(), .cfInfo()); every row when neither is set. A frame with no
+# frequency passes the MAF cutoff, as .cfMaf() skips it.
+# @noRd
+.contentFilterPass <- function(df, opts) {
+    mafCutoff <- opts$panelFilterParam$mafCutoff
+    infoCutoff <- opts$sumstatsFilterParam$infoCutoff
+    masks <- compact(list(
+        if (mafCutoff > 0) .mafPass(df, mafCutoff),
+        if (infoCutoff > 0) .infoPass(df, infoCutoff)
+    ))
+    reduce(masks, `&`, .init = rep(TRUE, nrow(df)))
+}
+
+# The default N floor of one tuple's rows' N (.ssqcEntryFilteredN()).
+# @noRd
+.defaultNFloorOfRows <- function(rowN) {
+    .defaultNFloor(list_c(rowN, ptype = double()))
 }
 
 # One screen metric's cutoff as qcOptions echoes it. The bundle leaves an unset
@@ -5799,8 +5940,11 @@ effectiveN <- function(nCase, nControl) {
 #' \code{length(qcOptions(x)) == 0L}.
 #'
 #' Column-availability error contract: a non-zero \code{infoCutoff} requires
-#' every entry to carry an \code{INFO} column, and a non-zero \code{nCutoff}
-#' requires \code{N}; a missing column with a non-zero cutoff is a hard error.
+#' every entry to carry an \code{INFO} column, and a numeric \code{nCutoff}
+#' above 0 requires an \code{N} (a per-variant \code{N}, case and control
+#' counts, or a study \code{nSample}); a missing column with a non-zero cutoff
+#' is a hard error. The default \code{nCutoff = NULL} leaves an entry with no
+#' \code{N} unfiltered.
 #' \code{mafCutoff} is exempt --- a study with no frequency column is still
 #' filtered against the reference panel (see below).
 #'
@@ -5831,8 +5975,9 @@ effectiveN <- function(nCase, nControl) {
 #'   \code{removeStrandAmbiguous} drops A/T and C/G variants,
 #'   \code{infoCutoff} is an INFO-score floor (requiring an \code{INFO}
 #'   column when non-zero), and \code{nCutoff} drops variants whose \code{N}
-#'   is more than that many median-absolute-deviations from the median (0
-#'   disables it).
+#'   is below a minimum: by default LDSC's, the 90th percentile of their
+#'   study's \code{N} over 1.5, taken over every row of the study in
+#'   \code{sumstats}; else the number given (0 disables it).
 #' @param panelFilterParam LD-reference-panel filters, built with
 #'   \code{\link{PanelFilterParam}}. \code{macCutoff} is converted to a MAF
 #'   equivalent using \code{macCutoff / (2 * nSamples)} and the stricter of
@@ -6196,7 +6341,7 @@ setClass(
         removeIndels = "logical",
         removeStrandAmbiguous = "logical",
         infoCutoff = "numeric",
-        nCutoff = "numeric"
+        nCutoff = "numeric_OR_NULL"
     )
 )
 
@@ -6211,7 +6356,17 @@ setClass(
 #' @param removeStrandAmbiguous Logical. Drop strand-ambiguous variants (A/T
 #'   and C/G). Default \code{TRUE}.
 #' @param infoCutoff Imputation-INFO floor. Default \code{0}.
-#' @param nCutoff Per-variant sample-size floor. Default \code{5}.
+#' @param nCutoff Minimum per-variant sample size. \code{NULL} (the
+#'   default, shown as unset) is LDSC's default: variants whose \code{N} is
+#'   below the 90th percentile of their study's \code{N} divided by 1.5 are
+#'   dropped. The percentile is taken over every row of the study in the
+#'   collection (for QTL statistics, a study, context and trait), among the
+#'   variants passing the MAF and INFO cutoffs, so a study split into blocks
+#'   has one floor; a study with no \code{N} is left alone. A number is an
+#'   absolute minimum instead, which requires an \code{N}; \code{0} filters
+#'   nothing. \code{N} is the one QC resolves: the effective N of a
+#'   case/control study unless \code{effectiveN = FALSE}, where LDSC uses the
+#'   total.
 #' @return A \code{SumstatsFilterParam} object, a \code{\link{MethodParam}}.
 #' @seealso \code{\link{GenotypeFilterParam}}, \code{\link{PanelFilterParam}}
 #' @examples
@@ -6221,8 +6376,9 @@ SumstatsFilterParam <- function(
     removeIndels = FALSE,
     removeStrandAmbiguous = TRUE,
     infoCutoff = 0,
-    nCutoff = 5
+    nCutoff = NULL
 ) {
+    assertNumber(nCutoff, lower = 0, finite = TRUE, null.ok = TRUE)
     new(
         "SumstatsFilterParam",
         removeIndels = removeIndels,

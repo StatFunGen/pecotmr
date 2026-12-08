@@ -29,8 +29,9 @@ themselves, built with \code{\link{SumstatsFilterParam}}:
 \code{removeStrandAmbiguous} drops A/T and C/G variants,
 \code{infoCutoff} is an INFO-score floor (requiring an \code{INFO}
 column when non-zero), and \code{nCutoff} drops variants whose \code{N}
-is more than that many median-absolute-deviations from the median (0
-disables it).}
+is below a minimum: by default LDSC's, the 90th percentile of their
+study's \code{N} over 1.5, taken over every row of the study in
+\code{sumstats}; else the number given (0 disables it).}
 
 \item{panelFilterParam}{LD-reference-panel filters, built with
   \code{\link{PanelFilterParam}}. \code{macCutoff} is converted to a MAF
@@ -162,8 +163,11 @@ TWAS-weights pipelines reject SumStats inputs where
 \code{length(qcOptions(x)) == 0L}.
 
 Column-availability error contract: a non-zero \code{infoCutoff} requires
-every entry to carry an \code{INFO} column, and a non-zero \code{nCutoff}
-requires \code{N}; a missing column with a non-zero cutoff is a hard error.
+every entry to carry an \code{INFO} column, and a numeric \code{nCutoff}
+above 0 requires an \code{N} (a per-variant \code{N}, case and control
+counts, or a study \code{nSample}); a missing column with a non-zero cutoff
+is a hard error. The default \code{nCutoff = NULL} leaves an entry with no
+\code{N} unfiltered.
 \code{mafCutoff} is exempt --- a study with no frequency column is still
 filtered against the reference panel (see below).
 }

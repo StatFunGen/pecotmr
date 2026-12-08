@@ -385,7 +385,9 @@ ctwasPipeline(
 for every gene. A cTWAS run models one weight per gene:
 
 - `"best"` (the default) is one run, each gene on its own best method by
-    cross-validated r-squared, labelled `method = "best"`. A gene whose
+    cross-validated r-squared among those clearing the CV gates
+    (`cutoff = 0.01`, `pvalCutoff = 0.05` by default, as for
+    `causalInferencePipeline()`), labelled `method = "best"`. A gene whose
     methods carry no r-squared to pick one by is refused unless it has
     just one.
 - `"all"`, or several named methods, runs cTWAS once per method, one after

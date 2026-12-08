@@ -1794,7 +1794,6 @@ mergeCtwasBoundaryRegions <- function(
     .ctwasCheckFitCoverage(sources, chosen, weightSelectionParam, caller)
     kinds <- .jointKinds(.cellsJointColumns(chosen))
     if (identical(weightSelectionParam$methods, "best")) {
-        .ctwasAssertOnePerGene(chosen, kinds, caller)
         return(list(.ctwasRun("best", NA_character_, chosen)))
     }
     runs <- distinct(tibble(method = chosen$method, kind = kinds))
@@ -1840,35 +1839,6 @@ mergeCtwasBoundaryRegions <- function(
 .ctwasMethodRun <- function(m, kind, chosen, kinds) {
     held <- chosen$method == m & kinds == kind
     .ctwasRun(m, kind, chosen[held, ])
-}
-
-# A "best" run models one weight set per gene, so a gene left with several --
-# its methods, or its kinds of joint fit, carrying no CV metric to pick one by
-# -- is refused.
-# @noRd
-.ctwasAssertOnePerGene <- function(chosen, kinds, caller) {
-    gene <- str_c(chosen$study, chosen$context, chosen$trait, sep = "\r")
-    sets <- str_c(chosen$method, kinds, sep = "\r")
-    nSets <- map_int(split(sets, gene), n_distinct)
-    several <- names(nSets)[nSets > 1L]
-    if (length(several) == 0L) {
-        return(invisible(NULL))
-    }
-    first <- match(several[[1L]], gene)
-    abort(c(
-        glue(
-            "{caller}: {length(several)} gene(s), such as ",
-            "{chosen$trait[[first]]} ({chosen$study[[first]]}, ",
-            "{chosen$context[[first]]}), hold several weight sets (methods ",
-            "or kinds of joint fit) with no CV metric to pick the best by, ",
-            "and a cTWAS run models one weight set per gene."
-        ),
-        i = str_c(
-            "Name the method and kind to use, WeightSelectionParam(methods ",
-            "= \"<method>\", jointAxes = \"<kind>\"), or run cTWAS once per ",
-            "method and kind with methods = \"all\"."
-        )
-    ))
 }
 
 # The weight sources a `twasWeights` argument holds: itself when it is one

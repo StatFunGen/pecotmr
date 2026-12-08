@@ -20,11 +20,13 @@ NULL
 #'   }
 #'
 #'   MR is computed only from \code{fineMappingResult}: for every gene and
-#'   fine-mapping method it holds, against every GWAS study it overlaps,
-#'   whichever TWAS methods were chosen and whether or not
-#'   \code{twasWeights} holds the gene at all. A fine-mapping method among
-#'   the TWAS weights (such as \code{susie}) is a TWAS method like any other,
-#'   and MR never reads it.
+#'   fine-mapping method it holds, against every GWAS study it overlaps
+#'   where the gene has a TWAS result, whichever TWAS methods were chosen. A
+#'   gene with no TWAS row for a study (\code{twasWeights} does not hold it,
+#'   or none of its weight sets clears \code{weightSelectionParam}) gets no
+#'   MR row for that study. A fine-mapping method among the TWAS weights
+#'   (such as \code{susie}) is a TWAS method like any other, and MR never
+#'   reads it.
 #'
 #' @section LD reference compatibility check: Per pair of rows scored
 #'   together: a QTL input row (TwasWeights or QtlFineMappingResult) that
@@ -48,7 +50,8 @@ NULL
 #' \code{analysis}: a TWAS row per chosen \code{(qtlStudy, context, trait,
 #' method)} weight set and GWAS study, positioned at the span of its
 #' variants the GWAS holds, and an MR row per fine-mapping row and GWAS
-#' study, positioned at the span of the fine-mapping row's variants. mcols:
+#' study its gene has a TWAS row for, positioned at the span of the
+#' fine-mapping row's variants. mcols:
 #' \describe{
 #'   \item{\code{qtlStudy}, \code{context}, \code{trait},
 #'         \code{method}, \code{gwasStudy}}{Identity columns. On an MR row,
@@ -108,7 +111,7 @@ NULL
 #'   (\code{pipCutoff} or \code{cpipCutoff}), and \code{pvalCutoff}: a gene's
 #'   MR against a GWAS study is estimated only when one of the gene's TWAS
 #'   p-values for that study is below it (default \code{1}, no gate). A gene
-#'   with no TWAS row for the study is not gated.
+#'   with no TWAS row for the study gets no MR, whatever the cutoff.
 #' @param combineMethods Optional character vector forwarded to
 #'   \code{\link{combinePValues}} for cross-method combination of the TWAS
 #'   rows of each \code{(qtlStudy, context, trait, gwasStudy)} group.
@@ -539,9 +542,10 @@ causalInferencePipeline <- function(
 }
 
 # Run MR for one fine-mapping row against every GWAS study it overlaps -> one
-# MR record per study, whatever its estimate came to. `twasPvals` holds the
-# run's TWAS p-values by gene and study (.cipTwasPvals()), which mrParam's
-# pvalCutoff reads.
+# MR record per study the gene has a TWAS row for, whatever its estimate came
+# to. `twasPvals` holds the run's TWAS p-values by gene and study
+# (.cipTwasPvals()): a study with none for the gene is skipped, and
+# mrParam's pvalCutoff reads the rest.
 # @noRd
 .cipScoreMrTuple <- function(
     input,
@@ -552,7 +556,7 @@ causalInferencePipeline <- function(
     mrParam
 ) {
     window <- range(input$variants)
-    imap(
+    compact(imap(
         .cipStudyRows(gwasIndex, gwasSumStats, window),
         .cipScoreMrPair,
         input = input,
@@ -561,7 +565,7 @@ causalInferencePipeline <- function(
         twasPvals = twasPvals,
         alleleFlip = alleleFlip,
         mrParam = mrParam
-    )
+    ))
 }
 
 # @noRd
@@ -575,10 +579,14 @@ causalInferencePipeline <- function(
     alleleFlip,
     mrParam
 ) {
+    genePvals <- twasPvals[[.cipGeneKey(input$tuple, gStudy)]]
+    if (is.null(genePvals)) {
+        return(NULL)
+    }
     mrOut <- .cipRunMr(
         input$fmrEntry,
         .cipGwasDf(gwasSumStats, rows, window, gStudy),
-        twasPvals[[.cipGeneKey(input$tuple, gStudy)]],
+        genePvals,
         alleleFlip = alleleFlip,
         mrParam = mrParam
     )
@@ -626,8 +634,8 @@ causalInferencePipeline <- function(
 
 # Run MR for a fine-mapping row against a GWAS study -> its estimate, or the
 # all-NA one when mrParam's pvalCutoff withholds it: when none of the gene's
-# TWAS p-values for the study (`genePvals`) is below the cutoff. A gene with
-# no TWAS row for the study is not gated; a cutoff of 1 or more gates none.
+# TWAS p-values for the study (`genePvals`) is below the cutoff. A cutoff of
+# 1 or more gates none.
 # @noRd
 .cipRunMr <- function(fmrEntry, gdf, genePvals, alleleFlip, mrParam) {
     # The bundle's terminal; the MR engines below take plain scalars.
@@ -636,7 +644,6 @@ causalInferencePipeline <- function(
     mrCpipCutoff <- mrParam$cpipCutoff
     mrPvalCutoff <- mrParam$pvalCutoff
     gateOpen <- mrPvalCutoff >= 1 ||
-        length(genePvals) == 0L ||
         any(!is.na(genePvals) & genePvals < mrPvalCutoff)
     if (!gateOpen) {
         return(.cipEmptyMr())
@@ -930,6 +937,7 @@ causalInferencePipeline <- function(
     methods <- weightSelectionParam$methods
     kept <- .cellsOfKinds(cells, weightSelectionParam$jointAxes, caller)
     .assertCvMetricsRecorded(kept, weightSelectionParam, caller)
+    .noteUngatedGenes(kept, weightSelectionParam, caller)
     eligible <- .cellsByGene(
         select(kept, -any_of("cvNames")),
         .cellsPassingIn,
@@ -940,10 +948,64 @@ causalInferencePipeline <- function(
         return(eligible)
     }
     if (identical(methods, "best")) {
-        return(.cellsByGene(eligible, .bestCellIn))
+        best <- .cellsByGene(eligible, .bestCellIn)
+        .assertOneBestPerGene(best, caller)
+        return(best)
     }
     .assertCellMethods(methods, kept$method, caller)
     eligible[is_in(eligible$method, methods), ]
+}
+
+# Say how many genes carry no CV r-squared and so pass a set gate ungated
+# (.cellsPassingIn()): summary-statistic weights, which have none to gate by.
+# @noRd
+.noteUngatedGenes <- function(cells, weightSelectionParam, caller) {
+    gated <- weightSelectionParam$cutoff > 0 ||
+        is.finite(weightSelectionParam$pvalCutoff)
+    if (!gated || nrow(cells) == 0L || !is_in("rsq", colnames(cells))) {
+        return(invisible(NULL))
+    }
+    gene <- str_c(cells$study, cells$context, cells$trait, sep = "\r")
+    noCv <- map_lgl(split(is.na(cells$rsq), gene), all)
+    if (!any(noCv)) {
+        return(invisible(NULL))
+    }
+    inform(glue(
+        "{caller}: {sum(noCv)} of {length(noCv)} gene(s) carry no CV ",
+        "r-squared, so the WeightSelectionParam cutoffs do not gate them."
+    ))
+}
+
+# A "best" choice is one weight set per gene, so a gene left with several --
+# its methods, or its kinds of joint fit, carrying no CV metric to pick one by
+# -- is refused: there is no way to choose for the user.
+# @noRd
+.assertOneBestPerGene <- function(chosen, caller) {
+    gene <- str_c(chosen$study, chosen$context, chosen$trait, sep = "\r")
+    sets <- str_c(
+        chosen$method,
+        .jointKinds(.cellsJointColumns(chosen)),
+        sep = "\r"
+    )
+    nSets <- map_int(split(sets, gene), n_distinct)
+    several <- names(nSets)[nSets > 1L]
+    if (length(several) == 0L) {
+        return(invisible(NULL))
+    }
+    first <- match(several[[1L]], gene)
+    abort(c(
+        glue(
+            "{caller}: {length(several)} gene(s), such as ",
+            "{chosen$trait[[first]]} ({chosen$study[[first]]}, ",
+            "{chosen$context[[first]]}), hold several weight sets (methods ",
+            "or kinds of joint fit) with no CV metric to pick the best by."
+        ),
+        i = str_c(
+            "Name the method and kind to use, WeightSelectionParam(methods ",
+            "= \"<method>\", jointAxes = \"<kind>\"), or use every one with ",
+            "methods = \"all\"."
+        )
+    ))
 }
 
 # The weight sets of the kinds of joint fit `jointAxes` names (.jointKinds()),
@@ -1037,7 +1099,8 @@ causalInferencePipeline <- function(
 
 # Gene `idx`'s best row: the highest-r-squared method whose weights are not
 # all zero, else the highest-r-squared one. Ties go to the first. A gene with
-# no r-squared keeps every row, there being nothing to rank them by.
+# no r-squared keeps every row, there being nothing to rank them by, and
+# .assertOneBestPerGene() refuses it when that is more than one.
 # @noRd
 .bestCellIn <- function(idx, cells) {
     rsq <- cells$rsq[idx]
@@ -2156,6 +2219,24 @@ setValidity("WeightSelectionParam", function(object) {
             add = coll
         )
     }
+    assertCharacter(
+        object@metric,
+        min.len = 1L,
+        min.chars = 1L,
+        any.missing = FALSE,
+        unique = TRUE,
+        .var.name = "metric",
+        add = coll
+    )
+    assertCharacter(
+        object@pvalMetric,
+        min.len = 1L,
+        min.chars = 1L,
+        any.missing = FALSE,
+        unique = TRUE,
+        .var.name = "pvalMetric",
+        add = coll
+    )
     problems <- coll$getMessages()
     if (length(problems) == 0L) TRUE else problems
 })
@@ -2171,12 +2252,12 @@ setValidity("WeightSelectionParam", function(object) {
 #' @param methods \code{"best"} (default), \code{"all"}, or the names of the
 #'   methods to use. \code{"best"} takes each gene's weight set -- its method
 #'   and kind of joint fit -- with the highest \code{metric} among those
-#'   clearing the cutoffs whose weights are not all zero. A gene whose sets
-#'   carry no \code{metric} keeps them all, as under \code{"all"}, there being
-#'   nothing to rank them by; so does every gene of a source with only one
-#'   set per gene, which then simply uses it. The choice depends on the
-#'   weights alone, never on a GWAS study, so the two pipelines pick the same
-#'   weight set for a gene.
+#'   clearing the cutoffs whose weights are not all zero. A gene with one
+#'   set simply uses it. A gene with several sets none of which carries a
+#'   \code{metric} is an error, there being nothing to pick one by: name the
+#'   method (and \code{jointAxes}) to use, or use \code{"all"}. The choice
+#'   depends on the weights alone, never on a GWAS study, so the two
+#'   pipelines pick the same weight set for a gene.
 #' @param jointAxes Optional character vector: the kinds of joint fit whose
 #'   weight sets are candidates, narrowing them before \code{methods} applies.
 #'   A kind is \code{"none"}, a fit of the tuple alone, or the axes the fit
@@ -2188,19 +2269,22 @@ setValidity("WeightSelectionParam", function(object) {
 #'   keeps only mvsusie fitted across studies. \code{NULL} (default) keeps
 #'   every kind.
 #' @param cutoff Numeric. Minimum cross-validated r-squared a method must
-#'   reach to be used, whatever \code{methods} is. Default \code{0} (no
-#'   r-squared gate).
+#'   reach to be used, whatever \code{methods} is. Default \code{0.01}, as
+#'   the legacy \code{twas_pipeline}; \code{0} sets no r-squared gate.
 #' @param pvalCutoff Numeric. A method is used only when its
 #'   \code{cvResult} p-value metric is below this, whatever \code{methods}
-#'   is. Default \code{Inf} (no gate). Where a gate is set, a method without
-#'   the metric fails it, unless no method of its gene has the r-squared.
-#' @param metric Character. Which \code{cvResult} metric is the r-squared
-#'   used for the cutoff and for ranking; typically \code{"rsq"} or
-#'   \code{"adj_rsq"}. Default \code{"rsq"}. Weights whose CV records
-#'   metrics but not this one are refused whenever the choice reads the CV
-#'   (a cutoff above 0, a finite \code{pvalCutoff}, or
-#'   \code{methods = "best"}), rather than kept unfiltered: a gene with no
-#'   r-squared keeps all its methods, so no cutoff would apply to it.
+#'   is. Default \code{0.05}; \code{Inf} sets no gate. Where a gate is set,
+#'   a method without the metric fails it, unless no method of its gene has
+#'   the r-squared.
+#' @param metric Character vector of candidate \code{cvResult} metric names
+#'   for the r-squared used for the cutoff and for ranking; the first one
+#'   present in a weight set's metrics is used. Default
+#'   \code{c("adj_rsq", "rsq")}. Weights whose CV records metrics but none
+#'   of these are refused whenever the choice reads the CV (a cutoff above
+#'   0, a finite \code{pvalCutoff}, or \code{methods = "best"}), rather than
+#'   kept unfiltered. Weights with no CV at all (summary-statistic weights)
+#'   are not gated, there being nothing to gate them by, and a message says
+#'   how many genes went through so.
 #' @param pvalMetric Character vector of candidate \code{cvResult} metric
 #'   names for the p-value gate; the first one present in a tuple's metrics
 #'   is used. Default \code{c("adj_rsq_pval", "pval")}. Under a finite
@@ -2218,9 +2302,9 @@ setValidity("WeightSelectionParam", function(object) {
 WeightSelectionParam <- function(
     methods = "best",
     jointAxes = NULL,
-    cutoff = 0,
-    pvalCutoff = Inf,
-    metric = "rsq",
+    cutoff = 0.01,
+    pvalCutoff = 0.05,
+    metric = c("adj_rsq", "rsq"),
     pvalMetric = c("adj_rsq_pval", "pval")
 ) {
     new(
@@ -2307,7 +2391,8 @@ setClass(
 #' @param pvalCutoff Numeric. A gene's MR against a GWAS study is estimated
 #'   only when one of the gene's TWAS p-values for that study is below this;
 #'   otherwise its MR row's estimate is \code{NA}. A gene with no TWAS row for
-#'   the study is not gated. Default \code{1} (no gate).
+#'   the study gets no MR row at all, whatever this is. Default \code{1} (no
+#'   gate).
 #' @return A \code{MrParam} object, a \code{\link{MethodParam}}.
 #' @examples
 #' MrParam(method = "csAware", cpipCutoff = 0.8)
