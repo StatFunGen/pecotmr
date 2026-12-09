@@ -3657,8 +3657,9 @@ test_that("each bundle carries only fields its consumers read", {
         names(PanelFilterParam()),
         c("mafCutoff", "macCutoff", "imissCutoff")
     )
+    # slotNames, not names: nCutoff is unset (NULL) by default.
     expect_setequal(
-        names(SumstatsFilterParam()),
+        methods::slotNames("SumstatsFilterParam"),
         c("removeIndels", "removeStrandAmbiguous", "infoCutoff", "nCutoff")
     )
 })

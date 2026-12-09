@@ -5004,7 +5004,12 @@ test_that("a study-axis spec fits lasso across the studies and in each", {
         expect_false(isTRUE(all.equal(weights(cell), weights(own))))
     }
     # The coupled rows are the "study" kind of joint fit.
-    choice <- WeightSelectionParam(methods = "all", jointAxes = "study")
+    choice <- WeightSelectionParam(
+        methods = "all",
+        jointAxes = "study",
+        cutoff = 0,
+        pvalCutoff = Inf
+    )
     kept <- pecotmr:::.selectWeightCells(
         pecotmr:::.weightCells(tw, choice),
         choice,
@@ -5110,7 +5115,12 @@ test_that("bayesN on BGLR fits the individual-level studies jointly", {
         expect_true(is.finite(cvResult(cell)$metrics[["rsq"]]))
     }
     # The joint rows are the "study" kind of joint fit.
-    choice <- WeightSelectionParam(methods = "all", jointAxes = "study")
+    choice <- WeightSelectionParam(
+        methods = "all",
+        jointAxes = "study",
+        cutoff = 0,
+        pvalCutoff = Inf
+    )
     kept <- pecotmr:::.selectWeightCells(
         pecotmr:::.weightCells(tw, choice),
         choice,

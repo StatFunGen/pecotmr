@@ -50,10 +50,12 @@ Three valid input combinations:
 | both | weights from `TwasWeights` | yes, from the fine-mapping result alone |
 
 MR is driven by the fine-mapping result only: every gene and fine-mapping
-method it holds is estimated against every GWAS study it overlaps,
-whichever TWAS methods were chosen and whether or not `twasWeights` holds
-the gene. A fine-mapping method among the TWAS weights, such as `susie`, is
-a TWAS method like any other; MR never reads it.
+method it holds is estimated against every GWAS study it overlaps where the
+gene has a TWAS row, whichever TWAS methods were chosen. A gene with no TWAS
+result for a study (absent from `twasWeights`, or with no weight set
+clearing `weightSelectionParam`) gets no MR row for it. A fine-mapping
+method among the TWAS weights, such as `susie`, is a TWAS method like any
+other; MR never reads it.
 
 ```{r load-packages}
 library(pecotmr)
@@ -108,19 +110,24 @@ gene, from the cross-validation metrics the weights carry, through
 - `"all"`: every method.
 - method names, e.g. `c("lasso", "mrash")`: those methods.
 
-`cutoff` (CV r-squared) and `pvalCutoff` (CV p-value) bound every choice.
-A gene whose methods carry no CV metric keeps them all, there being nothing
-to rank them by. Weights whose CV records other metrics but not `metric`
-(`"rsq"` by default), or under a `pvalCutoff` none of `pvalMetric`, are
-refused rather than kept unfiltered: name metrics they record, such as
-`metric = "adj_rsq"`. The choice reads the weights alone, never a GWAS
-study, so `ctwasPipeline()` makes the same one from the same settings.
+`cutoff` (CV r-squared, default `0.01`) and `pvalCutoff` (CV p-value,
+default `0.05`) bound every choice, as in the legacy `twas_pipeline`. The
+r-squared is the first of `metric` (default `c("adj_rsq", "rsq")`) a weight
+set's CV records, and the p-value the first of `pvalMetric`. Weights with no
+CV at all, such as summary-statistic weights, are not gated, and a message
+says how many genes went through so; under `"best"` a gene with several
+such weight sets is refused, there being nothing to pick one by: name the
+method, or use `"all"`. Weights whose CV records other metrics but none of
+`metric`, or under a `pvalCutoff` none of `pvalMetric`, are refused rather
+than kept unfiltered. Set `cutoff = 0, pvalCutoff = Inf` for no gate. The
+choice reads the weights alone, never a GWAS study, so `ctwasPipeline()`
+makes the same one from the same settings.
 
 ```{r ci-methods, eval=FALSE}
 causalInferencePipeline(
     gwasSumStats = gwasSumStatsS4Example,
     twasWeights = tw,
-    weightSelectionParam = WeightSelectionParam(methods = "all", cutoff = 0.01)
+    weightSelectionParam = WeightSelectionParam(methods = "all", cutoff = 0.05)
 )
 ```
 

@@ -51,7 +51,7 @@ default, or \code{"csAware"}), the PIP threshold that method reads
 (\code{pipCutoff} or \code{cpipCutoff}), and \code{pvalCutoff}: a gene's
 MR against a GWAS study is estimated only when one of the gene's TWAS
 p-values for that study is below it (default \code{1}, no gate). A gene
-with no TWAS row for the study is not gated.}
+with no TWAS row for the study gets no MR, whatever the cutoff.}
 
 \item{combineMethods}{Optional character vector forwarded to
 \code{\link{combinePValues}} for cross-method combination of the TWAS
@@ -90,11 +90,13 @@ Per-region pipeline that pairs QTL-derived weight vectors
   }
 
   MR is computed only from \code{fineMappingResult}: for every gene and
-  fine-mapping method it holds, against every GWAS study it overlaps,
-  whichever TWAS methods were chosen and whether or not
-  \code{twasWeights} holds the gene at all. A fine-mapping method among
-  the TWAS weights (such as \code{susie}) is a TWAS method like any other,
-  and MR never reads it.
+  fine-mapping method it holds, against every GWAS study it overlaps
+  where the gene has a TWAS result, whichever TWAS methods were chosen. A
+  gene with no TWAS row for a study (\code{twasWeights} does not hold it,
+  or none of its weight sets clears \code{weightSelectionParam}) gets no
+  MR row for that study. A fine-mapping method among the TWAS weights
+  (such as \code{susie}) is a TWAS method like any other, and MR never
+  reads it.
 }
 \section{LD reference compatibility check}{
  Per pair of rows scored
@@ -121,7 +123,8 @@ A long-format \code{GRanges} of two kinds of row, told apart by
 \code{analysis}: a TWAS row per chosen \code{(qtlStudy, context, trait,
 method)} weight set and GWAS study, positioned at the span of its
 variants the GWAS holds, and an MR row per fine-mapping row and GWAS
-study, positioned at the span of the fine-mapping row's variants. mcols:
+study its gene has a TWAS row for, positioned at the span of the
+fine-mapping row's variants. mcols:
 \describe{
   \item{\code{qtlStudy}, \code{context}, \code{trait},
         \code{method}, \code{gwasStudy}}{Identity columns. On an MR row,

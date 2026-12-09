@@ -5910,7 +5910,12 @@ test_that("a fine-mapping method's weights are capped by their own fit", {
 
 test_that("the narrowed rows checked are SuSiE-fitted rows of the method", {
     narrowed <- .ctp_narrowedSusieWeights()
-    susie <- WeightSelectionParam(methods = "susie")
+    # Choices that do not read the CV, so only the SuSiE fits are checked.
+    susie <- WeightSelectionParam(
+        methods = "susie",
+        cutoff = 0,
+        pvalCutoff = Inf
+    )
     cnd <- tryCatch(
         pecotmr:::.ctwasCheckFitCoverage(
             list(narrowed, .ctp_narrowedSusieWeights(7:11)),
@@ -5923,7 +5928,11 @@ test_that("the narrowed rows checked are SuSiE-fitted rows of the method", {
     expect_s3_class(cnd, "pecotmrFitCoverage")
     expect_match(conditionMessage(cnd), "f\\(\\): 2 row\\(s\\)")
     # Another method's rows are not read.
-    lassoChoice <- WeightSelectionParam(methods = "lasso")
+    lassoChoice <- WeightSelectionParam(
+        methods = "lasso",
+        cutoff = 0,
+        pvalCutoff = Inf
+    )
     expect_no_warning(pecotmr:::.ctwasCheckFitCoverage(
         list(narrowed),
         .ctp_chosen("lasso"),

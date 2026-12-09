@@ -2924,7 +2924,11 @@ test_that("summaryStatsQc(effectiveN=TRUE): counts, no N -> N == N_eff", {
         genome = "hg19",
         ldReference = .ssQ_makeHandle()
     )
-    res <- summaryStatsQc(ss)
+    # No N floor: the default one would drop the 360 this test reads.
+    res <- summaryStatsQc(
+        ss,
+        sumstatsFilterParam = SumstatsFilterParam(nCutoff = 0)
+    )
     # 4*case*control/(case+control) per variant.
     expect_equal(.ssQ_entryNByPos(res[[1L]]), c(360, 640, 510, 750))
     expect_identical(res$qcAudit[[1L]]$nSource, "effective")
@@ -2959,7 +2963,13 @@ test_that("summaryStatsQc(effectiveN=TRUE): counts + N -> counts win", {
         genome = "hg19",
         ldReference = .ssQ_makeHandle()
     )
-    expect_message(res <- summaryStatsQc(ss), "overridden by effective N")
+    expect_message(
+        res <- summaryStatsQc(
+            ss,
+            sumstatsFilterParam = SumstatsFilterParam(nCutoff = 0)
+        ),
+        "overridden by effective N"
+    )
     # N (was 1000) is replaced by the per-variant N_eff.
     expect_equal(.ssQ_entryNByPos(res[[1L]]), c(360, 640, 510, 750))
     expect_identical(res$qcAudit[[1L]]$nSource, "effective")
@@ -3080,7 +3090,10 @@ test_that("summaryStatsQc: counts beat nSample, and an N column beats it", {
         ldReference = .ssQ_makeHandle(),
         nSample = 4321
     )
-    res1 <- summaryStatsQc(ss1)
+    res1 <- summaryStatsQc(
+        ss1,
+        sumstatsFilterParam = SumstatsFilterParam(nCutoff = 0)
+    )
     expect_equal(.ssQ_entryNByPos(res1[[1L]]), c(360, 640, 510, 750))
     expect_identical(res1$qcAudit[[1L]]$nSource, "effective")
     # per-variant N column present alongside nSample (no counts) -> N wins
@@ -5463,7 +5476,8 @@ test_that(".safeSvd stops when all singular values fall below tolerance", {
 })
 
 # ===========================================================================
-# .applyContentFilters (MAF / FRQ, INFO, N-MAD filters + missing-column stops)
+# .applyContentFilters (MAF / FRQ, INFO, minimum-N filters + missing-column
+# stops)
 # ===========================================================================
 
 test_that(".applyContentFilters: MAF filter drops low-frequency variants", {
@@ -5517,26 +5531,176 @@ test_that(".applyContentFilters: infoCutoff > 0 without INFO column errors", {
     )
 })
 
-test_that(".applyContentFilters: N-outlier (MAD) filter drops extreme N", {
+test_that(".applyContentFilters: nCutoff is a minimum N", {
     df <- data.frame(
         SNP = paste0("rs", 1:5),
-        N = c(1000, 1010, 1005, 995, 100000),
+        N = c(1000, 1010, 999, 50, 100000),
         stringsAsFactors = FALSE
     )
-    out <- pecotmr:::.applyContentFilters(df, nCutoff = 3)
-    expect_equal(nrow(out$df), 4L)
-    expect_equal(out$audit$nDropped, 1L)
+    out <- .applyContentFilters(df, nCutoff = 1000)
+    # Only N below the floor goes; a large N is not an outlier.
+    expect_equal(out$df$SNP, c("rs1", "rs2", "rs5"))
+    expect_equal(out$audit$nDropped, 2L)
 })
 
-test_that(".applyContentFilters: NA N values are always dropped", {
+test_that(".applyContentFilters: by default the N floor is LDSC's", {
+    # The 90th percentile, interpolated as pandas' quantile is (type 7).
+    expect_equal(.defaultNFloor(1:10), 9.1 / 1.5)
+    expect_true(is.na(.defaultNFloor(c(NA_real_, NA_real_))))
+    n <- c(400, 650, 700, 900, 1000, 1000, 1000, 1000)
+    df <- data.frame(SNP = paste0("rs", seq_along(n)), N = n)
+    out <- .applyContentFilters(df)
+    # 90th percentile 1000, so a floor of 666.7: 400 and 650 go.
+    expect_equal(out$df$SNP, paste0("rs", 3:8))
+    expect_equal(out$audit$nDropped, 2L)
+    expect_equal(out$nFloor, 1000 / 1.5)
+    # The study's floor, when given, replaces this frame's own.
+    study <- .applyContentFilters(df, nFloor = 800)
+    expect_equal(study$df$SNP, paste0("rs", 4:8))
+    # A number is the floor itself, whatever the study's.
+    fixed <- .applyContentFilters(df, nCutoff = 500, nFloor = 800)
+    expect_equal(fixed$audit$nDropped, 1L)
+    expect_equal(fixed$nFloor, 500)
+})
+
+test_that(".nFloorNote names the N floor only when one was applied", {
+    expect_identical(.nFloorNote(NULL), "")
+    expect_identical(.nFloorNote(1000 / 1.5), " (N floor 666.7)")
+    # A large floor prints in full, not in scientific notation.
+    expect_identical(.nFloorNote(2e6), " (N floor 2000000)")
+})
+
+test_that(".applyContentFilters: nCutoff = 0 keeps every row", {
+    df <- data.frame(SNP = paste0("rs", 1:3), N = c(1, NA, 1e6))
+    out <- .applyContentFilters(df, nCutoff = 0)
+    expect_equal(nrow(out$df), 3L)
+    expect_null(out$audit$nDropped)
+    expect_null(out$nFloor)
+})
+
+test_that(".applyContentFilters: only a set N floor needs an N", {
+    df <- data.frame(SNP = paste0("rs", 1:3), stringsAsFactors = FALSE)
+    expect_error(.applyContentFilters(df, nCutoff = 10), "requires a per")
+    # The default leaves a frame with no N alone.
+    out <- .applyContentFilters(df)
+    expect_equal(nrow(out$df), 3L)
+    expect_null(out$audit$nDropped)
+})
+
+test_that(".applyContentFilters: NA N values are dropped under a floor", {
     df <- data.frame(
         SNP = paste0("rs", 1:4),
         N = c(1000, NA, 1005, 1010),
         stringsAsFactors = FALSE
     )
-    out <- pecotmr:::.applyContentFilters(df, nCutoff = 5)
+    out <- .applyContentFilters(df, nCutoff = 5)
     expect_false(any(is.na(out$df$N)))
     expect_equal(out$audit$nDropped, 1L)
+})
+
+test_that("SumstatsFilterParam takes NULL or one number as nCutoff", {
+    expect_null(SumstatsFilterParam()$nCutoff)
+    expect_equal(SumstatsFilterParam(nCutoff = 50)$nCutoff, 50)
+    expect_error(SumstatsFilterParam(nCutoff = -1), "nCutoff")
+    expect_error(SumstatsFilterParam(nCutoff = c(1, 2)), "nCutoff")
+    expect_error(SumstatsFilterParam(nCutoff = NA_real_), "nCutoff")
+})
+
+test_that("summaryStatsQc: the default N floor reads a study's rows together", {
+    big <- .ssQ_makeEntryGr()
+    small <- .ssQ_makeEntryGr(
+        snp_ids = paste0("rs", 5:8),
+        positions = c(500L, 600L, 700L, 800L)
+    )
+    S4Vectors::mcols(small)$N <- c(900L, 700L, 650L, 600L)
+    ss <- GwasSumStats(
+        studyName = c("g1", "g1"),
+        entry = list(big, small),
+        genome = "hg19",
+        ldReference = .ssQ_makeHandle()
+    )
+    msgs <- capture_messages(res <- summaryStatsQc(ss))
+    # The study's 90th percentile is 1000, so both rows' floor is 666.7. The
+    # small block's own (840) would put it at 560 and keep all four.
+    dropped <- map_int(res$qcAudit, function(a) {
+        a$contentFilters$nDropped %||% 0L
+    })
+    expect_equal(dropped, c(0L, 2L))
+    expect_match(paste(msgs, collapse = ""), "(N floor 666.7)", fixed = TRUE)
+    # The echo keeps the name, unset.
+    echoed <- qcOptions(res)$options
+    expect_true("nCutoff" %in% names(echoed))
+    expect_null(echoed$nCutoff)
+})
+
+test_that(".ssqcStudyNFloor takes each tuple's floor over its own rows", {
+    a <- .ssQ_makeEntryGr()
+    b <- .ssQ_makeEntryGr(
+        snp_ids = paste0("rs", 5:8),
+        positions = c(500L, 600L, 700L, 800L)
+    )
+    S4Vectors::mcols(b)$N <- rep(3000L, 4L)
+    collection <- function(a, b) {
+        GwasSumStats(
+            studyName = c("g1", "g1", "g2"),
+            entry = list(a, b, a),
+            genome = "hg19",
+            ldReference = .ssQ_makeHandle()
+        )
+    }
+    opts <- list(
+        sumstatsFilterParam = SumstatsFilterParam(),
+        panelFilterParam = PanelFilterParam(),
+        effectiveN = TRUE
+    )
+    expect_equal(
+        .ssqcStudyNFloor(collection(a, b), opts),
+        c(2000, 2000, 1000 / 1.5)
+    )
+    # Variants failing the INFO cutoff are not counted: g1's 3000s go.
+    S4Vectors::mcols(a)$INFO <- rep(0.9, 4L)
+    S4Vectors::mcols(b)$INFO <- rep(0.1, 4L)
+    infoOpts <- list_assign(
+        opts,
+        sumstatsFilterParam = SumstatsFilterParam(infoCutoff = 0.5)
+    )
+    expect_equal(
+        .ssqcStudyNFloor(collection(a, b), infoOpts),
+        rep(1000 / 1.5, 3L)
+    )
+    # A set nCutoff needs no floor computed.
+    fixed <- list_assign(
+        opts,
+        sumstatsFilterParam = SumstatsFilterParam(nCutoff = 10)
+    )
+    expect_equal(
+        .ssqcStudyNFloor(collection(a, b), fixed),
+        rep(NA_real_, 3L)
+    )
+})
+
+test_that(".contentFilterPass reads the MAF and INFO cutoffs", {
+    opts <- function(maf = 0, info = 0) {
+        list(
+            panelFilterParam = PanelFilterParam(mafCutoff = maf),
+            sumstatsFilterParam = SumstatsFilterParam(infoCutoff = info)
+        )
+    }
+    df <- tibble(
+        N = c(1, 2, 3),
+        MAF = c(0.3, 0.001, 0.2),
+        INFO = c(0.9, 0.9, 0.1)
+    )
+    expect_equal(.contentFilterPass(df, opts()), rep(TRUE, 3L))
+    expect_equal(.contentFilterPass(df, opts(0.01)), c(TRUE, FALSE, TRUE))
+    expect_equal(
+        .contentFilterPass(df, opts(0.01, 0.5)),
+        c(TRUE, FALSE, FALSE)
+    )
+    # No frequency: the MAF cutoff is skipped, as .cfMaf() skips it.
+    expect_equal(.contentFilterPass(df["N"], opts(0.01)), rep(TRUE, 3L))
+    # An empty frame passes nothing, and errs on nothing.
+    expect_equal(.contentFilterPass(df[0L, ], opts(0.01, 0.5)), logical(0))
 })
 
 # ===========================================================================
@@ -5564,8 +5728,8 @@ test_that("summaryStatsQc: emit() drops the label for an empty study id", {
 
 test_that("summaryStatsQc: the N filter emits its message and rollup", {
     gr <- .ssQ_makeEntryGr()
-    # last is an N outlier
-    S4Vectors::mcols(gr)$N <- c(1000L, 1010L, 1005L, 100000L)
+    # last is below the minimum N
+    S4Vectors::mcols(gr)$N <- c(1000L, 1010L, 1005L, 50L)
     ss <- GwasSumStats(
         studyName = "g1",
         entry = list(gr),
@@ -5575,7 +5739,7 @@ test_that("summaryStatsQc: the N filter emits its message and rollup", {
     msgs <- capture_messages(
         res <- summaryStatsQc(
             ss,
-            sumstatsFilterParam = SumstatsFilterParam(nCutoff = 3)
+            sumstatsFilterParam = SumstatsFilterParam(nCutoff = 100)
         )
     )
     joined <- paste(msgs, collapse = "")
@@ -5805,7 +5969,7 @@ test_that("summaryStatsQc: the rollup enumerates every removed step", {
             1000,
             1000,
             1000,
-            100000
+            50
         ),
         MAF = c(
             0.30,
@@ -5874,7 +6038,7 @@ test_that("summaryStatsQc: the rollup enumerates every removed step", {
             ss,
             sumstatsFilterParam = SumstatsFilterParam(
                 infoCutoff = 0.5,
-                nCutoff = 3
+                nCutoff = 100
             ),
             panelFilterParam = PanelFilterParam(mafCutoff = 0.01)
         )

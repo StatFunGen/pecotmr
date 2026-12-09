@@ -61,7 +61,7 @@ gws_qcd <- summaryStatsQc(
         removeIndels = FALSE,
         removeStrandAmbiguous = TRUE,
         infoCutoff = 0, # 0 = off; > 0 requires INFO column
-        nCutoff = 5
+        nCutoff = NULL # minimum N; NULL = LDSC's 90th percentile / 1.5; 0 = off
     ),
     panelFilterParam = PanelFilterParam(
         mafCutoff = 0 # 0 = off; > 0 requires MAF column
@@ -85,9 +85,16 @@ qcOptions(gws_qcd)$options # the knobs you passed, kept for provenance
 ```
 
 A non-zero `mafCutoff` requires every entry to carry a `MAF` mcol; non-zero
-`infoCutoff` requires `INFO`; non-zero `nCutoff` requires `N`. A missing column
+`infoCutoff` requires `INFO`; a numeric `nCutoff` above 0 requires an `N` (a
+per-variant `N`, case/control counts, or a study `nSample`). A missing column
 with a non-zero cutoff will produce an error - if you don't want a filter to
-run, leave its cutoff at the default value of 0.
+run, set its cutoff to 0, the default for all but `nCutoff`.
+
+`nCutoff` defaults to `NULL`, LDSC's minimum N: variants whose `N` is below
+the 90th percentile of their study's `N` divided by 1.5 are dropped. The
+percentile is taken over every row of the study, among the variants passing
+the MAF and INFO cutoffs, so a study split into blocks has one floor; a study
+with no `N` is left alone.
 
 ## The pieces QC is built from
 

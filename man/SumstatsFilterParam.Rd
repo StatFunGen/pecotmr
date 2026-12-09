@@ -10,7 +10,7 @@ SumstatsFilterParam(
   removeIndels = FALSE,
   removeStrandAmbiguous = TRUE,
   infoCutoff = 0,
-  nCutoff = 5
+  nCutoff = NULL
 )
 }
 \arguments{
@@ -23,7 +23,17 @@ and C/G). Default \code{TRUE}.}
 
 \item{infoCutoff}{Imputation-INFO floor. Default \code{0}.}
 
-\item{nCutoff}{Per-variant sample-size floor. Default \code{5}.}
+\item{nCutoff}{Minimum per-variant sample size. \code{NULL} (the
+default, shown as unset) is LDSC's default: variants whose \code{N} is
+below the 90th percentile of their study's \code{N} divided by 1.5 are
+dropped. The percentile is taken over every row of the study in the
+collection (for QTL statistics, a study, context and trait), among the
+variants passing the MAF and INFO cutoffs, so a study split into blocks
+has one floor; a study with no \code{N} is left alone. A number is an
+absolute minimum instead, which requires an \code{N}; \code{0} filters
+nothing. \code{N} is the one QC resolves: the effective N of a
+case/control study unless \code{effectiveN = FALSE}, where LDSC uses the
+total.}
 }
 \value{
 A \code{SumstatsFilterParam} object, a \code{\link{MethodParam}}.
