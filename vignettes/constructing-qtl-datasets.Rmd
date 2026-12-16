@@ -55,9 +55,9 @@ are one more:
 Alongside them the object keeps a `colData` naming every sample and a
 `sampleMap` recording which of them each experiment observes — so contexts
 need not share a sample set — plus one slot of its own, `studyName`. The
-genotype panel (a lazy PLINK1/PLINK2/VCF/GDS/BGEN source, read with
-`readGenotypes()`) is the `genotype` experiment, whose dosage assay reads
-through it.
+genotype panel is the `genotype` experiment: built from the parts of a
+PLINK1, PLINK2, VCF, GDS or BGEN source opened with `GenotypeFile()`, its
+dosage assay reads lazily from the file.
 
 A `QtlDataset` holds data only. Which variants and samples an analysis
 keeps (`GenotypeFilterParam`) and how it residualizes
@@ -95,7 +95,7 @@ genoPrefix <- sub(
     "",
     system.file("extdata", "toy_ref.bed", package = "pecotmr")
 )
-samples <- head(colnames(readGenotypes(plink1Prefix = genoPrefix)), 40)
+samples <- head(colnames(GenotypeFile(plink1Prefix = genoPrefix)), 40)
 
 workdir <- file.path(tempdir(), "qtl-vignette")
 dir.create(workdir, showWarnings = FALSE)
@@ -238,7 +238,15 @@ buildSE <- function(bedPath) {
 }
 
 phenotypes <- list(Muscle = buildSE(muscleBed), Blood = buildSE(bloodBed))
-genotypes <- readGenotypes(plink1Prefix = genoPrefix)
+
+# The genotype panel, built from the parts of the opened genotype file. Its
+# colData would carry genotype covariates; the PCs here are per context, so
+# it has none.
+genoFile <- GenotypeFile(plink1Prefix = genoPrefix)
+genotypes <- SummarizedExperiment::SummarizedExperiment(
+    assays = list(dosage = DelayedArray::DelayedArray(genoFile)),
+    rowRanges = SummarizedExperiment::rowRanges(genoFile)
+)
 
 qdManual <- QtlDataset(
     studyName = "GTEx_toy",
@@ -248,9 +256,19 @@ qdManual <- QtlDataset(
 qdManual
 ```
 
+Genotype-derived covariates that every context shares, such as ancestry PCs,
+go in the panel's `colData`: give `SummarizedExperiment()` a `colData` table
+with one row per sample of the genotype file, in its order and named by its
+sample ids (`NA` where a sample has none), which the constructor checks.
+Setting them afterwards with `colData<-` does not work: it renames the
+samples to the table's row names rather than matching the table to them, and
+`QtlDataset()` refuses a panel whose sample names no longer match its
+files'. A `GenotypeFile` can also be passed as `genotypes` itself, for a
+panel with no covariates.
+
 This approach gives users more flexibility if they need to make more
 modifications to the molecular phenotype data after loading it from a file but
-before making a `QtlDataset`
+before making a `QtlDataset`.
 
 ## MultiStudyQtlDataset
 

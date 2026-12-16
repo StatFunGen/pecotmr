@@ -80,7 +80,7 @@ Bring an object saved by an earlier version of pecotmr up to
     \item A genotype panel saved before panels recorded where their
       genotypes come from (an LD reference, or a \code{QtlDataset}'s
       genotypes) is read again from its files, as
-      \code{\link{readGenotypes}} reads them, and cut to the variants and
+      \code{\link{GenotypeFile}} reads them, and cut to the variants and
       samples it held: a VCF, GDS or PLINK1 panel then reads through its
       format's own backend, and a stochastic sketch records its real
       sample count and allele frequencies. Only the files' variant and

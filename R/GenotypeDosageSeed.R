@@ -125,6 +125,44 @@ setMethod("extract_array", "GenotypeDosageSeed", function(x, index) {
 # @noRd
 .gdSeedRecords <- function(x) x@records
 
+# The genotype format each field is read from.
+# @noRd
+.GD_FIELD_FORMATS <- c(
+    vcfGt = "vcf",
+    vcfDs = "vcf",
+    snpGdsSnpOrder = "gds",
+    snpGdsSampleOrder = "gds",
+    seqArrayGt = "gds",
+    seqArrayDs = "gds",
+    plinkBed = "plink1"
+)
+
+# Where a seed reads its genotypes from, as a panel records it
+# (.ldRefSource()): the format its field is read from and the file its
+# backend opens. A panel built from a GenotypeFile's parts reads it here, as
+# its metadata is the caller's.
+# @noRd
+.gdSeedSourceRecord <- function(x) {
+    list(
+        format = .GD_FIELD_FORMATS[[.gdSeedField(x)]],
+        path = .gdBackendPath(.gdSeedBackend(x)),
+        chromPaths = character(0)
+    )
+}
+
+# The file a backend opens: a PLINK1 fileset's stem as it is, a VCF's
+# VcfFile its path, a GDS node's GDSArray seed its file.
+# @noRd
+.gdBackendPath <- function(backend) {
+    if (is.character(backend)) {
+        return(backend)
+    }
+    if (methods::is(backend, "VcfFile")) {
+        return(BiocGenerics::path(backend))
+    }
+    GDSArray::gdsfile(backend)
+}
+
 # The dosages of rows `rows` for samples `samples`, both ascending and
 # distinct: a length(rows) x length(samples) matrix. A GDS seed's backend is
 # GDSArray's, whose methods are there only once its namespace is loaded,
@@ -249,7 +287,7 @@ setMethod("extract_array", "GenotypeDosageSeed", function(x, index) {
                 "{path(.gdSeedBackend(x))} no longer holds the records the ",
                 "panel read from it."
             ),
-            i = "Read it again with readGenotypes()."
+            i = "Open it again with GenotypeFile()."
         ))
     }
     hit

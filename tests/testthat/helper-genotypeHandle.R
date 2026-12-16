@@ -1,8 +1,8 @@
 # The internal handle reader.
 #
-# readGenotypes() is the exported entry point and returns a genotype panel: a
-# RangedSummarizedExperiment whose dosage assay reads lazily through a handle.
-# The handle is the seed layer beneath it and is not public.
+# GenotypeFile() is the exported entry point. Its parts build a genotype panel,
+# a RangedSummarizedExperiment whose dosage assay reads lazily through a
+# handle. The handle is the seed layer beneath it and is not public.
 #
 # Tests that exercise the reader machinery itself -- format detection, snpInfo,
 # sample ids, sharded routing -- assert on the handle, so they read one
@@ -19,7 +19,7 @@ readGenotypeHandle <- function(path, format = NULL, ...) {
 
 .sk_panel <- function() {
     skip_if_not_installed("PlinkMatrix")
-    readGenotypes(
+    .openPanel(
         test_path("test_data", "test_variants"),
         format = "plink1"
     )

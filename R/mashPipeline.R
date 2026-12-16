@@ -3796,7 +3796,7 @@ mashInput <- function(
 #'   variant ids (ideally \code{chr:pos:A2:A1}); \code{colnames(z)} label the
 #'   conditions.
 #' @param studyName Study identifier (recycled across conditions).
-#' @param ldReference A genotype panel (see \code{\link{readGenotypes}})
+#' @param ldReference A genotype panel (see \code{\link{GenotypeFile}})
 #'   embedded in the collection, or \code{NULL} (default) -- mash operates
 #'   across
 #'   conditions per variant and needs no LD reference.
@@ -3816,7 +3816,7 @@ mashInput <- function(
 #' @importFrom IRanges IRanges
 #' @examples
 #' if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-#'     panel <- readGenotypes(
+#'     ref <- GenotypeFile(
 #'         system.file("extdata", "toy_ref.bed", package = "pecotmr")
 #'     )
 #'     z <- matrix(
@@ -3831,7 +3831,7 @@ mashInput <- function(
 #'     qtlSumStatsFromZMatrix(
 #'         z = z,
 #'         studyName = "s1",
-#'         ldReference = panel,
+#'         ldReference = ref,
 #'         context = colnames(z),
 #'         trait = "g1",
 #'         genome = "hg38",
@@ -3889,7 +3889,7 @@ qtlSumStatsFromZMatrix <- function(
 #' @param shat Numeric matrix of standard errors, aligned with \code{bhat}
 #'   (identical dimensions and row/column order).
 #' @param studyName Study identifier (recycled across conditions).
-#' @param ldReference A genotype panel (see \code{\link{readGenotypes}})
+#' @param ldReference A genotype panel (see \code{\link{GenotypeFile}})
 #'   embedded in the collection, or \code{NULL} (default) -- mash operates
 #'   across
 #'   conditions per variant and needs no LD reference.
@@ -3906,7 +3906,7 @@ qtlSumStatsFromZMatrix <- function(
 #' @importFrom IRanges IRanges
 #' @examples
 #' if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-#'     panel <- readGenotypes(
+#'     ref <- GenotypeFile(
 #'         system.file("extdata", "toy_ref.bed", package = "pecotmr")
 #'     )
 #'     bhat <- matrix(
@@ -3923,7 +3923,7 @@ qtlSumStatsFromZMatrix <- function(
 #'         bhat = bhat,
 #'         shat = shat,
 #'         studyName = "s1",
-#'         ldReference = panel,
+#'         ldReference = ref,
 #'         context = colnames(bhat),
 #'         trait = "g1",
 #'         genome = "hg38",

@@ -36,7 +36,7 @@ with \code{which}; a manifest that has them cannot also be given
 
 \item{genome}{Genome build; reconciled with a \code{genome} column.}
 
-\item{ldReference}{A genotype panel (see \code{\link{readGenotypes}}) or a
+\item{ldReference}{A genotype panel (see \code{\link{GenotypeFile}}) or a
 spec (path/prefix/genoMeta), used for every study; where a row also names
 an \code{ldReferencePath} the two must agree. Omit it to give each study
 the reference its \code{ldReferencePath} names.}

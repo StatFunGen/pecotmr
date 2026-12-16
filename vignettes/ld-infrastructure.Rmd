@@ -41,52 +41,66 @@ different one per row; `ldReference()` lists the distinct references, each
 stored once. A reference is one of two things (or a mixture of either,
 below).
 
-- A **genotype panel**, read lazily from disk with `readGenotypes()`. LD is
-    computed on demand for whichever variants a step needs, so a panel far
-    larger than any one region costs nothing until it is read. It is the same
-    structure a `QtlDataset` holds its genotypes in.
+- **Genotypes on disk**, opened with `GenotypeFile()` and read lazily. LD
+    is computed on demand for whichever variants a step needs, so a reference
+    far larger than any one region costs nothing until it is read. The
+    file's parts build a genotype panel, the structure a `QtlDataset` holds
+    its genotypes in, and the panel serves as a reference too.
 - An **`LdMatrix`**: a correlation matrix you built, held in memory. pecotmr
     does not read pre-computed LD from disk; read the matrix with whatever
     suits its format and wrap it.
 
-### A genotype panel
+### Genotypes on disk
 
 ```{r panel}
-panel <- readGenotypes(
+sketch <- GenotypeFile(
     plink2Prefix = file.path(
         system.file("extdata", "ld_reference", "chr22", package = "pecotmr"),
         "protocol_example.LD.chr22"
     )
 )
-panel
+sketch
 ```
 
-The bundled panel is a *stochastic LD sketch*: 1,000 pseudo-samples
-projected from 60 real people, which reproduces their LD without carrying
-their genotypes. pecotmr recognises one by its `.afreq` sidecar and records
-the real sample size and allele frequencies on the panel when it is read,
+Opening the file reads its variant and sample lists, not its genotypes. The
+bundled file is a *stochastic LD sketch*: 1,000 pseudo-samples projected
+from 60 real people, which reproduces their LD without carrying their
+genotypes. pecotmr recognises one by its `.afreq` sidecar when it opens it
+and keeps the real sample size, shown above, and the allele frequencies,
 because the projected dosages say nothing about either:
 
 ```{r panel-sketch}
-S4Vectors::metadata(panel)$ldProjection
-head(SummarizedExperiment::rowRanges(panel)$AF)
+head(SummarizedExperiment::rowRanges(sketch)$AF)
 ```
 
 A MAC cutoff or DENTIST's truncation rank counts the 60 real samples, and
 ldsc's unbiased \(r^2\) and HDL use the effective size of the sketch's LD,
 \(1 / (1/60 + 1/1000) \approx 57\). Neither is the 1,000 columns.
 
-`computeLd()` correlates any subset of a panel's variants:
+A `GenotypeFile` is an LD reference as it stands, and `computeLd()`
+correlates any subset of its variants:
 
 ```{r panel-ld}
-R <- computeLd(panel)
+R <- computeLd(sketch)
 dim(R)
 ```
 
-A panel can also be reached through an LD meta file: one row per chromosome
-or block, giving its coordinates and the genotype files behind it, with
-paths relative to the meta file. `readGenotypes(ldMeta = , block = )` opens
-the whole block whose row covers the window.
+Its parts build a genotype panel, a `RangedSummarizedExperiment` whose dosage
+assay reads from the file. The panel is a reference too, and can be subset
+like any other experiment:
+
+```{r panel-build}
+panel <- SummarizedExperiment::SummarizedExperiment(
+    assays = list(dosage = DelayedArray::DelayedArray(sketch)),
+    rowRanges = SummarizedExperiment::rowRanges(sketch)
+)
+panel
+```
+
+A genotype file can also be reached through an LD meta file: one row per
+chromosome or block, giving its coordinates and the genotype files behind
+it, with paths relative to the meta file. `GenotypeFile(ldMeta = , block = )`
+opens the whole block whose row covers the window.
 
 ### An LdMatrix
 
@@ -154,7 +168,7 @@ same way. One reference serves every row; a list gives each row (each study,
 for `GwasSumStats`) its own:
 
 ```{r use, eval=FALSE}
-gwas <- GwasSumStats(..., ldReference = panel) # or ldReference = ld
+gwas <- GwasSumStats(..., ldReference = sketch) # or panel, or ld
 gwas <- GwasSumStats(..., ldReference = list(panelA, panelB)) # per study
 ```
 

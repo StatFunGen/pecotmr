@@ -11,7 +11,7 @@ combineTwasWeights(..., ldReference = NULL)
 them.}
 
 \item{ldReference}{Optional LD reference -- a genotype panel (see
-\code{\link{readGenotypes}}), a \code{GenotypeMixture} or an
+\code{\link{GenotypeFile}}), a \code{GenotypeMixture} or an
 \code{LdMatrix} -- that every row of the combined collection uses instead
 of its own. Default \code{NULL}: each row keeps the reference it had,
 and views of one source are stored once. Applied when combining two or

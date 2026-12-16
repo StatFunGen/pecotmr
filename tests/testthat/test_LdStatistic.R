@@ -151,7 +151,10 @@ test_that("the builders accept one LdMatrix as well as a list of them", {
 })
 
 test_that("the builders reject anything but LdMatrix blocks or a panel", {
-    msg <- "must be a genotype panel, an LdMatrix, or a non-empty list"
+    msg <- str_c(
+        "must be a GenotypeFile, a genotype panel, an LdMatrix, or a ",
+        "non-empty list"
+    )
     expect_error(buildLdEigen("not-ld"), msg)
     expect_error(buildLdEigen(list()), msg)
     expect_error(buildLdScore(list(makeTestLdMatrix(), "not-ld")), msg)
@@ -241,7 +244,7 @@ test_that("an AF column becomes a folded MAF column; none leaves it off", {
 
 test_that("a genotype panel is cut into LD blocks at ldBlocks", {
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(test_path("test_data", "test_variants.bed"))
+    panel <- .openPanel(test_path("test_data", "test_variants.bed"))
     pos <- GenomicRanges::start(SummarizedExperiment::rowRanges(panel))
     cut <- pos[[200L]]
     # The blocks may name chromosomes either way; a panel's are
@@ -279,7 +282,7 @@ test_that("a genotype panel is cut into LD blocks at ldBlocks", {
 
 test_that("a stochastic sketch's blocks carry its effective size", {
     skip_if_not_installed("pgenlibr")
-    sketch <- readGenotypes(
+    sketch <- .openPanel(
         test_path("test_data", "test_harmonize_regions.pgen")
     )
     gr <- SummarizedExperiment::rowRanges(sketch)

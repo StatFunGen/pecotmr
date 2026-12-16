@@ -48,8 +48,8 @@ dosage-counted allele), `A2` (other allele), `Z`, `N`; optionally `MAF`,
 * `genome` — the build label (e.g. `"GRCh38"`), one for the whole
     collection.
 *  `ldReference` — the LD reference used for QC and downstream analyses: a
-    genotype panel (a `RangedSummarizedExperiment`, as returned by
-    `readGenotypes()`), a `GenotypeMixture`, or an `LdMatrix` holding a
+    genotype file opened with `GenotypeFile()` (or a genotype panel built
+    from one), a `GenotypeMixture`, or an `LdMatrix` holding a
     correlation matrix you built (see the
     [LD reference vignette](ld-infrastructure.html)). One reference serves
     every row; pass a list with one per row (one per study for
@@ -89,7 +89,7 @@ genoPrefix <- sub(
     "",
     system.file("extdata", "toy_ref.bed", package = "pecotmr")
 )
-ldReference <- readGenotypes(plink1Prefix = genoPrefix)
+ldReference <- GenotypeFile(plink1Prefix = genoPrefix)
 
 # Five real toy_ref chr22 sites (positions and alleles taken from the panel).
 sumstatsDf <- data.frame(
@@ -149,7 +149,7 @@ S4Vectors::mcols(gws[[1]])
 ```
 
 The `ldReference` argument also accepts a path/prefix or a chromosome-sharded
-`genoMeta` specification (see `?readGenotypes`), so a genome-wide reference can
+`genoMeta` specification (see `?GenotypeFile`), so a genome-wide reference can
 be supplied as a `#chr,path` meta file rather than a single panel.
 
 ## GwasSumStats manually

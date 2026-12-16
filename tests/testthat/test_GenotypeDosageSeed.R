@@ -30,7 +30,7 @@ samples3 <- c("s1", "s2", "s3")
 test_that("a VCF seed picks each record out of what its range returns", {
     skip_if_not_installed("VariantAnnotation")
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), samples3)
-    panel <- suppressWarnings(readGenotypes(vcf))
+    panel <- suppressWarnings(.openPanel(vcf))
     seed <- .seedOf(panel)
     expect_s4_class(seed, "GenotypeDosageSeed")
     expect_equal(pecotmr:::.gdSeedField(seed), "vcfGt")
@@ -56,7 +56,7 @@ test_that("a VCF seed reads FORMAT/DS, one value per ALT allele", {
         format = c("GT", "DS"),
         ds = "A"
     )
-    panel <- suppressWarnings(readGenotypes(vcf))
+    panel <- suppressWarnings(.openPanel(vcf))
     expect_equal(pecotmr:::.gdSeedField(.seedOf(panel)), "vcfDs")
     expect_equal(.dose(panel), .vcfOverlapDs())
 })
@@ -69,7 +69,7 @@ test_that("a one-value FORMAT/DS is its record's first ALT allele's", {
         format = c("GT", "DS"),
         ds = "1"
     )
-    panel <- suppressWarnings(readGenotypes(vcf))
+    panel <- suppressWarnings(.openPanel(vcf))
     # The two-ALT record's second ALT allele has no value of its own.
     expect_equal(.dose(panel), `[<-`(.vcfOverlapDs(), 7L, , value = NA))
 })
@@ -77,7 +77,7 @@ test_that("a one-value FORMAT/DS is its record's first ALT allele's", {
 test_that("a seed lays a block out as asked, repeats included", {
     skip_if_not_installed("VariantAnnotation")
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), samples3)
-    seed <- .seedOf(suppressWarnings(readGenotypes(vcf)))
+    seed <- .seedOf(suppressWarnings(.openPanel(vcf)))
     i <- c(5L, 2L, 2L, 7L)
     j <- c(3L, 1L, 3L)
     expect_equal(
@@ -105,14 +105,14 @@ test_that("a missing GT call reads as NA", {
         S3 = c("1/1", "./."),
         stringsAsFactors = FALSE
     )
-    panel <- readGenotypes(.writeTestVcf(records, c("S1", "S2", "S3")))
+    panel <- .openPanel(.writeTestVcf(records, c("S1", "S2", "S3")))
     expect_equal(.dose(panel), matrix(c(1, NA, 2, 0, 2, NA), 2L, byrow = TRUE))
 })
 
 test_that("a VCF that no longer holds the panel's records is refused", {
     skip_if_not_installed("VariantAnnotation")
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), samples3)
-    seed <- .seedOf(suppressWarnings(readGenotypes(vcf)))
+    seed <- .seedOf(suppressWarnings(.openPanel(vcf)))
     # A record ranked past those starting at its position is not in the
     # file, as after the file was rewritten.
     records <- pecotmr:::.gdSeedRecords(seed)
@@ -127,7 +127,7 @@ test_that("a VCF that no longer holds the panel's records is refused", {
 test_that("a seed cut to some rows carries only their records", {
     skip_if_not_installed("VariantAnnotation")
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), samples3)
-    seed <- .seedOf(suppressWarnings(readGenotypes(vcf)))
+    seed <- .seedOf(suppressWarnings(.openPanel(vcf)))
     keep <- c(2L, 6L, 7L)
     cut <- pecotmr:::.gdSeedRows(seed, keep)
     expect_equal(dim(cut), c(3L, 3L))
@@ -146,8 +146,8 @@ test_that("a saved VCF or GDS panel reads the same once loaded again", {
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), samples3)
     gds <- test_path("test_data", "test_variants.gds")
     for (panel in list(
-        suppressWarnings(readGenotypes(vcf)),
-        readGenotypes(gds)
+        suppressWarnings(.openPanel(vcf)),
+        .openPanel(gds)
     )) {
         f <- tempfile(fileext = ".rds")
         saveRDS(panel, f)
@@ -171,7 +171,7 @@ test_that("a SNPRelate GDS seed reads either storage order, 3 as missing", {
             snp.allele = c("A/G", "C/T"),
             snpfirstdim = snpFirst
         )
-        panel <- readGenotypes(f)
+        panel <- .openPanel(f)
         expect_equal(
             pecotmr:::.gdSeedField(.seedOf(panel)),
             if (snpFirst) "snpGdsSnpOrder" else "snpGdsSampleOrder"
@@ -189,7 +189,7 @@ test_that("a SeqArray GDS seed decodes its 2-bit planes", {
     skip_if_not_installed("SeqArray")
     skip_if_not_installed("GDSArray")
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), samples3)
-    panel <- suppressWarnings(readGenotypes(.writeTestSeqArray(vcf)))
+    panel <- suppressWarnings(.openPanel(.writeTestSeqArray(vcf)))
     expect_equal(pecotmr:::.gdSeedField(.seedOf(panel)), "seqArrayGt")
     expect_equal(.dose(panel), .vcfOverlapGt())
 })
@@ -212,7 +212,7 @@ test_that("a record with too many alleles for one plane is read across two", {
         stringsAsFactors = FALSE
     )
     gds <- .writeTestSeqArray(.writeTestVcf(records, samples3))
-    panel <- suppressWarnings(readGenotypes(gds))
+    panel <- suppressWarnings(.openPanel(gds))
     expect_equal(
         .dose(panel),
         matrix(
@@ -232,7 +232,7 @@ test_that("a SeqArray GDS seed reads FORMAT/DS per ALT allele", {
         format = c("GT", "DS"),
         ds = "A"
     )
-    panel <- suppressWarnings(readGenotypes(.writeTestSeqArray(vcf, ds = TRUE)))
+    panel <- suppressWarnings(.openPanel(.writeTestSeqArray(vcf, ds = TRUE)))
     expect_equal(pecotmr:::.gdSeedField(.seedOf(panel)), "seqArrayDs")
     # SeqArray stores DS as 32-bit floats.
     expect_equal(.dose(panel), .vcfOverlapDs(), tolerance = 1e-6)
@@ -243,10 +243,10 @@ test_that("a SeqArray GDS reads some samples as the whole panel has them", {
     skip_if_not_installed("GDSArray")
     # Both of the nodes a SeqArray file holds its dosages in, read in any
     # order and repeated, as DelayedArray may ask.
-    fromGt <- suppressWarnings(readGenotypes(.writeTestSeqArray(
+    fromGt <- suppressWarnings(.openPanel(.writeTestSeqArray(
         .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), samples3)
     )))
-    fromDs <- suppressWarnings(readGenotypes(.writeTestSeqArray(
+    fromDs <- suppressWarnings(.openPanel(.writeTestSeqArray(
         .writeTestVcf(
             .vcfOverlapRecords(),
             samples3,
@@ -291,7 +291,7 @@ test_that("a SeqArray DS row with no value of its own is missing", {
         format = c("GT", "DS"),
         ds = "1"
     )
-    panel <- suppressWarnings(readGenotypes(.writeTestSeqArray(vcf, ds = TRUE)))
+    panel <- suppressWarnings(.openPanel(.writeTestSeqArray(vcf, ds = TRUE)))
     want <- `[<-`(.vcfOverlapDs(), 7L, , value = NA)
     expect_equal(.dose(panel), want, tolerance = 1e-6)
     # A block of only such rows is answered without reading the file.
@@ -335,7 +335,7 @@ test_that("a PLINK1 seed reads any request through PlinkMatrix", {
     # out as asked, repeats and all.
     skip_if_not_installed("PlinkMatrix")
     stem <- test_path("test_data", "test_variants")
-    seed <- pecotmr:::.panelSeed(readGenotypes(plink1Prefix = stem))
+    seed <- pecotmr:::.panelSeed(.openPanel(plink1Prefix = stem))
     expect_identical(pecotmr:::.gdSeedField(seed), "plinkBed")
     all <- S4Arrays::extract_array(seed, list(NULL, NULL))
     got <- S4Arrays::extract_array(seed, list(c(5L, 2L, 5L), c(9L, 1L)))

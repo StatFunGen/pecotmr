@@ -247,7 +247,9 @@ gwasRow <- gwasPost$finemappingResults$susieRss$finemappingEntry
 # shipped fixture. Note it spans chr22:14.5-15.8Mb and so shares no variant
 # with this chr22:32.1-33.1Mb fit; it satisfies the marker, nothing more.
 ldStem <- file.path("inst", "extdata", "toy_canonical")
-gwasLdReference <- readGenotypes(plink1Prefix = ldStem)
+gwasLdReference <- pecotmr:::.genotypeFilePanel(
+    GenotypeFile(plink1Prefix = ldStem)
+)
 # Portable bundled-resource path, so the .rda carries no source-tree path:
 # the panel's seed reads through it and its genotype source records it.
 ldRef <- "pecotmr://extdata/toy_canonical"

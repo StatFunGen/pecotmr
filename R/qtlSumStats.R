@@ -123,7 +123,7 @@ NULL
 #' @param genome Single character string giving the genome build (e.g.,
 #'   \code{"hg19"}, \code{"hg38"}). One build per collection.
 #' @param ldReference The LD reference: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}, used for every tuple, or a list with one per
 #'   tuple when they sit on different references. Each distinct reference is
 #'   stored once, and the \code{ldReference} column names each row's.
@@ -169,7 +169,7 @@ NULL
 #' @return A \code{QtlSumStats} object.
 #' @examples
 #' if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-#'     panel <- readGenotypes(
+#'     ref <- GenotypeFile(
 #'         system.file("extdata", "toy_ref.bed", package = "pecotmr")
 #'     )
 #'     gr <- GenomicRanges::GRanges(
@@ -189,7 +189,7 @@ NULL
 #'         trait = "g1",
 #'         entry = list(gr),
 #'         genome = "hg38",
-#'         ldReference = panel
+#'         ldReference = ref
 #'     )
 #' }
 #' @export
@@ -819,7 +819,7 @@ setMethod("show", "QtlSumStats", function(object) {
 #' @param ... Two or more \code{QtlSumStats} objects, or a single \code{list}
 #'   of them.
 #' @param ldReference Optional LD reference -- a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{GenotypeMixture} or an
+#'   \code{\link{GenotypeFile}}), a \code{GenotypeMixture} or an
 #'   \code{LdMatrix} -- that every row of the combined collection uses
 #'   instead of its own. Default \code{NULL}.
 #' @return A single combined \code{QtlSumStats}.

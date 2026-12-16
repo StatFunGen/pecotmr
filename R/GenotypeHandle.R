@@ -15,7 +15,7 @@ NULL
 #' @description S4 container holding a path + format + metadata for lazy
 #'   genotype access. Supports PLINK2 (.pgen/.pvar/.psam) and BGEN (.bgen
 #'   with its .bgi index); a VCF, GDS or PLINK1 file is read as a panel by
-#'   \code{readGenotypes()} without one.
+#'   \code{GenotypeFile()} without one.
 #' @slot path Character, file path. For a one-file-per-chromosome handle this is
 #'   the chrom-meta file path (a display/provenance value); the per-chromosome
 #'   payload files live in \code{chromPaths}.
@@ -34,8 +34,8 @@ NULL
 #'   one-file-per-chromosome (sharded) handle whose extraction is routed by
 #'   chromosome.
 #' @details Internal: the handle is the seed layer behind a genotype
-#'   panel. Public code obtains a panel from \code{readGenotypes()},
-#'   which is a \code{RangedSummarizedExperiment}.
+#'   panel. Public code opens genotypes with \code{GenotypeFile()}, whose
+#'   parts build a \code{RangedSummarizedExperiment}.
 #' @keywords internal
 setClass(
     "GenotypeHandle",
@@ -107,7 +107,7 @@ setMethod("show", "GenotypeHandle", function(object) {
 #'       extension. A BGEN file needs its \code{.bgi} index beside it, and
 #'       its sample ids in the file or in a \code{.sample} file beside it. A
 #'       VCF, GDS or PLINK1 file is refused: it is read as a panel by
-#'       \code{readGenotypes()}.}
+#'       \code{GenotypeFile()}.}
 #'     \item{\code{plink2Prefix}}{A path prefix; the constructor appends
 #'       \code{.pgen}, \code{.pvar} (or \code{.pvar.zst}), and \code{.psam}
 #'       to locate the triplet.}

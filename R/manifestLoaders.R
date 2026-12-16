@@ -250,7 +250,7 @@ NULL
 # =============================================================================
 
 # The genotype panel of a single file or PLINK prefix, its format told as
-# readGenotypes() tells it (.genotypePathFormat()).
+# GenotypeFile() tells it (.genotypePathFormat()).
 .readGenotypePath <- function(path) {
     .readGenotypePanel(
         path,
@@ -284,22 +284,22 @@ NULL
         return(.chromMetaPanel(spec, chroms))
     }
     msg <- glue(
-        "`ldReference` must be a genotype panel, a genotype path/prefix, a ",
-        "genoMeta spec (named chrom->path vector or meta-file path), or an ",
-        "LdMatrix."
+        "`ldReference` must be a GenotypeFile, a genotype panel, a genotype ",
+        "path/prefix, a genoMeta spec (named chrom->path vector or meta-file ",
+        "path), a GenotypeMixture or an LdMatrix."
     )
     abort(msg)
 }
 
-# An LD reference that is already open -- a genotype panel or a bare handle,
-# an LdMatrix or a mixture, as it stands -- or NULL for a spec still to be
-# resolved.
+# An LD reference that is already open -- a GenotypeFile, a genotype panel or
+# a bare handle, an LdMatrix or a mixture -- as an LD reference
+# (.asLdRef()), or NULL for a spec still to be resolved.
 # @noRd
 .openLdRef <- function(x) {
-    if (.ldIsMatrixRef(x) || .ldIsMixtureRef(x)) {
-        return(x)
-    }
-    .openGenotypeSource(x)
+    open <- .ldIsMatrixRef(x) ||
+        .ldIsMixtureRef(x) ||
+        !is.null(.openGenotypeSource(x))
+    if (open) .asLdRef(x) else NULL
 }
 
 # The LD sketch SPEC of every manifest row, without reading any genotype
@@ -1562,9 +1562,8 @@ NULL
     )
     QtlDataset(
         studyName = studyName,
-        genotypes = genotypes,
+        genotypes = .panelWithCovariates(genotypes, genoCov),
         phenotypes = phenotypes,
-        genotypeCovariates = genoCov,
         dataType = .manifestContextTypes(rows, studyName),
         genome = genome
     )
@@ -1645,14 +1644,14 @@ NULL
     .resolveRel(covs[[1L]], base)
 }
 
-# The genotype panel: an override panel (or bare handle) as given, an
-# override path, else the study's single genotypePath (auto-detecting the
-# format).
+# The genotype panel: the panel of an override GenotypeFile, panel (or bare
+# handle), an override path, else the study's single genotypePath
+# (auto-detecting the format).
 # @noRd
 .resolveGenotypes <- function(rows, studyName, base, genotypesOverride) {
     open <- .openGenotypeSource(genotypesOverride)
     if (!is.null(open)) {
-        return(open)
+        return(.genotypeExperiment(open))
     }
     spec <- if (is.character(genotypesOverride)) {
         genotypesOverride
@@ -1726,7 +1725,7 @@ NULL
 #'   single-valued \code{study} / \code{genotypePath} /
 #'   \code{genotypeCovariatePath}.
 #' @param studyName Study identifier; reconciled with a \code{study} column.
-#' @param genotypes A genotype panel (see \code{\link{readGenotypes}}) or
+#' @param genotypes A genotype panel (see \code{\link{GenotypeFile}}) or
 #'   a genotype path/prefix; reconciled with a \code{genotypePath} column.
 #' @param genotypeCovariates A numeric matrix (samples x covariates) or a path
 #'   to a covariate TSV; reconciled with a \code{genotypeCovariatePath} column.
@@ -1877,7 +1876,7 @@ loadQtlDatasetFromManifest <- function(
 #'   with \code{which}; a manifest that has them cannot also be given
 #'   \code{which}.
 #' @param genome Genome build; reconciled with a \code{genome} column.
-#' @param ldReference A genotype panel (see \code{\link{readGenotypes}}) or a
+#' @param ldReference A genotype panel (see \code{\link{GenotypeFile}}) or a
 #'   spec (path/prefix/genoMeta), used for every study; where a row also names
 #'   an \code{ldReferencePath} the two must agree. Omit it to give each study
 #'   the reference its \code{ldReferencePath} names.
@@ -2219,7 +2218,7 @@ loadGwasSumStatsFromManifest <- function(
 #'   the row's \code{chrom} and 0-based the same way, give the trait's
 #'   position (\code{traitPos}).
 #' @param genome Genome build; reconciled with a \code{genome} column.
-#' @param ldReference A genotype panel (see \code{\link{readGenotypes}}) or
+#' @param ldReference A genotype panel (see \code{\link{GenotypeFile}}) or
 #'   spec, used for every row; where a row also names an
 #'   \code{ldReferencePath} the two must agree. Omit it to give each row the
 #'   reference its \code{ldReferencePath} names.

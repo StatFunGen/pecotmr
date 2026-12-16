@@ -88,8 +88,7 @@
     QtlDataset(
         studyName = studyName,
         genotypes = .sh_makeGenotypeHandle(),
-        phenotypes = list(brain = .sh_makeSe()),
-        genotypeCovariates = matrix(0, nrow = 50, ncol = 0)
+        phenotypes = list(brain = .sh_makeSe())
     )
 }
 

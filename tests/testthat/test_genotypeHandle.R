@@ -25,11 +25,11 @@ test_that("GenotypeHandle: two simultaneous sources errors", {
     )
 })
 
-test_that("readGenotypes: partial bed/bim/fam triplet errors", {
+test_that("GenotypeFile: partial bed/bim/fam triplet errors", {
     # GenotypeHandle() no longer takes a PLINK1 triplet: a BED fileset is
-    # read as a panel, through readGenotypes(), which checks the triplet.
+    # read as a panel, through GenotypeFile(), which checks the triplet.
     expect_error(
-        readGenotypes(bed = "x.bed", bim = "x.bim"),
+        .openPanel(bed = "x.bed", bim = "x.bim"),
         "all three must be provided"
     )
 })
@@ -64,7 +64,7 @@ test_that("GenotypeHandle: which without ldMeta errors", {
 
 test_that("GenotypeHandle refuses a VCF, GDS or PLINK1 path, read as a panel", {
     # A VCF, GDS or PLINK1 file reads through its own DelayedArray seed, not
-    # a handle; asking for a handle points at readGenotypes() rather than
+    # a handle; asking for a handle points at GenotypeFile() rather than
     # failing somewhere inside a reader.
     expect_error(GenotypeHandle(path = gds_path), "read as a genotype panel")
     expect_error(GenotypeHandle(path = vcf_path), "read as a genotype panel")
@@ -74,7 +74,7 @@ test_that("GenotypeHandle refuses a VCF, GDS or PLINK1 path, read as a panel", {
     )
     expect_error(
         GenotypeHandle(path = gds_path, format = "gds"),
-        "readGenotypes"
+        "GenotypeFile"
     )
 })
 
@@ -207,7 +207,7 @@ test_that("an LD-meta row naming a GDS, VCF or PLINK1 file reads as a panel", {
             "read as a genotype panel",
             info = format
         )
-        panel <- readGenotypes(ldMeta = f, block = region)
+        panel <- .openPanel(ldMeta = f, block = region)
         expect_s4_class(panel, "RangedSummarizedExperiment")
         expect_equal(dim(panel), c(349L, 100L), info = format)
         expect_equal(
@@ -418,7 +418,7 @@ test_that("genoMeta errors on mismatched samples across shards", {
         "identical sample IDs"
     )
     expect_error(
-        readGenotypes(
+        .openPanel(
             genoMeta = c(
                 "21" = file.path(test_data_dir, "test_variants.bed"),
                 "22" = file.path(test_data_dir, "protocol_example.genotype")
@@ -432,7 +432,7 @@ test_that("genoMeta errors on mixed formats across shards", {
     # A panel's shards are told apart before any is read, so a mix is
     # refused for the mix, whichever reader each shard would take.
     expect_error(
-        readGenotypes(
+        .openPanel(
             genoMeta = c(
                 "21" = paste0(plink_prefix, ".bed"),
                 "22" = paste0(plink_prefix, ".pgen")
@@ -441,7 +441,7 @@ test_that("genoMeta errors on mixed formats across shards", {
         "share one"
     )
     expect_error(
-        readGenotypes(
+        .openPanel(
             genoMeta = c(
                 "21" = file.path(test_data_dir, "test_variants.bed"),
                 "22" = file.path(test_data_dir, "test_variants_chr22.gds")
@@ -464,7 +464,7 @@ test_that("genoMeta errors when a chromosome appears in two files", {
         "more than one"
     )
     expect_error(
-        readGenotypes(
+        .openPanel(
             genoMeta = c(
                 "a" = file.path(test_data_dir, "test_variants.bed"),
                 "b" = file.path(test_data_dir, "test_variants.bed")
@@ -547,7 +547,7 @@ test_that("genoMeta chroms skips a shard whose file does not exist", {
 
 test_that("chroms is rejected for a non-genoMeta source", {
     expect_error(
-        readGenotypes(
+        .openPanel(
             plink1Prefix = file.path(test_data_dir, "test_variants"),
             chroms = "21"
         ),

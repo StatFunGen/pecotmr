@@ -441,7 +441,7 @@ setMethod(
 #'   every outcome gets \code{NA}.
 #' @param ldReference Optional named list of the LD references the summary
 #'   statistics were matched against: genotype panels (see
-#'   \code{\link{readGenotypes}}), \code{GenotypeMixture} or \code{LdMatrix}
+#'   \code{\link{GenotypeFile}}), \code{GenotypeMixture} or \code{LdMatrix}
 #'   objects.
 #' @param computingTime Optional list of per-analysis timings.
 #' @param metadata A list of free-form metadata about the collection,

@@ -86,8 +86,7 @@ context("twasWeightsPipeline (S4 dispatch) with mocked weight methods")
     QtlDataset(
         studyName = "study1",
         genotypes = gh,
-        phenotypes = phen,
-        genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+        phenotypes = phen
     )
 }
 
@@ -606,8 +605,7 @@ test_that("twasWeightsPipeline(QtlDataset): context narrows the context loop", {
         phenotypes = list(
             brain = .tp_makeSe(traits = c("ENSG_A", "ENSG_B"), n_samples = 40L),
             liver = .tp_makeSe(traits = c("ENSG_A", "ENSG_B"), n_samples = 40L)
-        ),
-        genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+        )
     )
 }
 

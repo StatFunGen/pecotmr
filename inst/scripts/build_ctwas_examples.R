@@ -47,7 +47,7 @@ asBundledResource <- function(stem) {
 # in the handle under its seed, which reads the file, and as its genotype
 # source, which says where it came from. Both move together.
 .portablePanel <- function(stem) {
-    panel <- readGenotypes(plink2Prefix = stem)
+    panel <- pecotmr:::.genotypeFilePanel(GenotypeFile(plink2Prefix = stem))
     ref <- asBundledResource(stem)
     seed <- pecotmr:::.panelSeed(panel)
     handle <- pecotmr:::.ghSeedHandle(seed)

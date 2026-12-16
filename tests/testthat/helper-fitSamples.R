@@ -6,7 +6,7 @@
 # on the platform's rounding. `editLiver` changes the liver phenotypes (traits
 # x samples) before they are stored.
 .fitSamplesDataset <- function(
-    panel = readGenotypes(
+    panel = .openPanel(
         plink2Prefix = file.path(test_path("test_data"), "test_variants")
     ),
     editLiver = identity
@@ -69,7 +69,7 @@
         quote = FALSE,
         row.names = FALSE
     )
-    readGenotypes(plink2Prefix = out)
+    .openPanel(plink2Prefix = out)
 }
 
 # Two individual-level studies of the same genotypes and phenotypes.

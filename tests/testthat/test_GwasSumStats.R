@@ -447,7 +447,7 @@ test_that("GwasSumStats: a non-GenotypeHandle ldReference is rejected", {
             genome = "hg19",
             ldReference = "not_a_handle"
         ),
-        "must be a genotype panel"
+        "must be a GenotypeFile, a genotype panel"
     )
 })
 

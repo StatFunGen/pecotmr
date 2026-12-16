@@ -56,7 +56,7 @@ provenance; not part of the identity key. A gene's methods share one.
 then derives the window from the span of the variants present.}
 
 \item{ldReference}{The LD reference the weights were derived against --
-a genotype panel (see \code{\link{readGenotypes}}), a
+a genotype panel (see \code{\link{GenotypeFile}}), a
 \code{GenotypeMixture} or an \code{LdMatrix} -- used for every entry,
 or a list with one per entry; \code{NULL} for individual-level fits.
 Each distinct reference is stored once, and a gene's methods share one.}

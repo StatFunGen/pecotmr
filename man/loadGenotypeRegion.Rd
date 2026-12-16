@@ -51,7 +51,7 @@ If return_variant_info is FALSE, a numeric dosage matrix
 \description{
 Auto-detects PLINK2 (.pgen/.pvar[.zst]/.psam), PLINK1 (.bed/.bim/.fam), VCF
 (.vcf.gz/.vcf.bgz, bgzipped with a tabix index), GDS (.gds) or BGEN (.bgen)
-format, reads the file as a panel with \code{\link{readGenotypes}} and
+format, reads the file as a panel with \code{\link{GenotypeFile}} and
 loads the region's dosages. If a stochastic genotype sidecar file (.afreq
 or .stochastic_meta.tsv) is found alongside the genotype file, non-integer
 dosages are automatically rescaled using the stored U_MIN/U_MAX values.

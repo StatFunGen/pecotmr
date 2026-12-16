@@ -143,7 +143,7 @@ if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
         studyName = "trait1",
         entry = list(gr),
         genome = genome,
-        ldReference = readGenotypes(
+        ldReference = GenotypeFile(
             system.file("extdata", "toy_ref.bed", package = "pecotmr")
         )
     )

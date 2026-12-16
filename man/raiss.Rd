@@ -35,10 +35,11 @@ the result uses.}
 order, or an \code{LdMatrix} covering them. Provide either
 \code{ldMatrix} or \code{genotypes}, not both.}
 
-\item{genotypes}{A genotype panel (see \code{\link{readGenotypes}}) or a
-\code{\link{GenotypeMixture}} covering the variants, as an alternative
-to \code{ldMatrix}. Its dosages are matched to \code{refPanel} by
-variant and allele, mean-imputed and standardized here.}
+\item{genotypes}{A \code{\link{GenotypeFile}}, a genotype panel built
+from one or a \code{\link{GenotypeMixture}} covering the variants, as an
+alternative to \code{ldMatrix}. Its dosages are matched to
+\code{refPanel} by variant and allele, mean-imputed and standardized
+here.}
 
 \item{lamb}{Regularization term added to the diagonal of the ldMatrix.}
 
@@ -77,7 +78,7 @@ statistics enhances evidence of functional enrichment", Bioinformatics
 One call imputes one region, from either of the two kinds of LD reference.
 The LD can be given as a square correlation matrix or an
 \code{\link{LdMatrix}}, and the imputation then inverts it. Or a genotype
-panel from \code{\link{readGenotypes}} can be given instead, and the
+panel from \code{\link{GenotypeFile}} can be given instead, and the
 imputation then works from the singular value decomposition of its
 standardized dosages, never forming the p x p LD matrix (memory and
 compute savings when n << p).

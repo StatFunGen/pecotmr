@@ -26,6 +26,7 @@ biocViews:
 Imports:
     archive,
     BiocGenerics,
+    BiocIO,
     BiocParallel,
     Biostrings,
     checkmate,
@@ -147,6 +148,7 @@ Collate:
     'tupleSelectors.R'
     'CtwasResult.R'
     'GenotypeDosageSeed.R'
+    'GenotypeFile.R'
     'GwasFineMappingResult.R'
     'MethodOptions.R'
     'MethodParam.R'

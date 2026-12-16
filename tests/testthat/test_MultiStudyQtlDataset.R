@@ -134,6 +134,44 @@ test_that("MultiStudyQtlDataset: allows studies differing only in chr prefix", {
     )
 })
 
+test_that("MultiStudyQtlDataset: names each moved trait once per pair", {
+    # s1 places ENSG3 only in its second context. s2 moves ENSG2 and ENSG3
+    # and lists its traits in another order; s3 puts ENSG3 where s2 does.
+    # Each pair reports the traits it disagrees on, in the first study's
+    # order, and a trait only one study holds is not compared.
+    s1 <- QtlDataset(
+        studyName = "s1",
+        genotypes = .sc_makeGenotypeHandle(),
+        phenotypes = list(
+            brain = .sc_makeSe(c("ENSG1", "ENSG2")),
+            liver = .sc_makeSe("ENSG3", starts = 3000L)
+        )
+    )
+    s2 <- QtlDataset(
+        studyName = "s2",
+        genotypes = .sc_makeGenotypeHandle(),
+        phenotypes = list(
+            brain = .sc_makeSe(
+                c("ENSG3", "ENSG4", "ENSG2", "ENSG1"),
+                starts = c(3500L, 4000L, 2500L, 1000L)
+            )
+        )
+    )
+    s3 <- QtlDataset(
+        studyName = "s3",
+        genotypes = .sc_makeGenotypeHandle(),
+        phenotypes = list(brain = .sc_makeSe("ENSG3", starts = 3500L))
+    )
+    expected <- glue(
+        "trait '{c('ENSG2', 'ENSG3', 'ENSG3')}' has inconsistent rowRanges ",
+        "between studies 's1' and '{c('s2', 's2', 's3')}'"
+    )
+    expect_identical(
+        pecotmr:::.msqdCheckTraitConsistency(list(s1 = s1, s2 = s2, s3 = s3)),
+        as.character(expected)
+    )
+})
+
 
 test_that("sumStats(MultiStudyQtlDataset) rejects selection arguments", {
     # Compose one individual-level QtlDataset with a QtlSumStats of
@@ -229,10 +267,6 @@ test_that("MultiStudyQtlDataset: qtlDatasets guard fires on a non-list", {
         MultiStudyQtlDataset(qtlDatasets = "not-a-list"),
         "qtlDatasets.*Must be of type 'list'"
     )
-})
-
-test_that(".msqdConcat answers an empty list for no pieces", {
-    expect_identical(pecotmr:::.msqdConcat(list()), list())
 })
 
 test_that("updateObject rebuilds a MultiStudyQtlDataset from its studies", {

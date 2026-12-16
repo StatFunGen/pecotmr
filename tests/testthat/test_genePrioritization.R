@@ -1733,7 +1733,7 @@ test_that("weight sets with no PIPs, or no one weight vector, are skipped", {
 test_that("a genotype panel's LD gives what its LdMatrix gives", {
     skip_if_not_installed("CompQuadForm")
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(test_path("test_data", "test_variants.bed"))
+    panel <- .openPanel(test_path("test_data", "test_variants.bed"))
     panel <- panel[seq_len(.vc_p), ]
     ranges <- SummarizedExperiment::rowRanges(panel)
     ids <- names(ranges)

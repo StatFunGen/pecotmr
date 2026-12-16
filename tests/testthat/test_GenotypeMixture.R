@@ -4,7 +4,7 @@
 # Two "cohorts": the two halves of one real genotype panel's samples.
 .gmPanels <- function() {
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(test_path("test_data", "test_variants.bed"))
+    panel <- .openPanel(test_path("test_data", "test_variants.bed"))
     list(a = panel[, 1:40], b = panel[, 41:100], full = panel)
 }
 
@@ -312,7 +312,7 @@ test_that("GenotypeMixture refuses bad inputs", {
     )
     expect_error(
         GenotypeMixture(list(a = p$a, b = ld), mixtureWeights = c(0.5, 0.5)),
-        "must be a genotype panel"
+        "must be a GenotypeFile or a genotype panel"
     )
     expect_error(
         GenotypeMixture(list(a = p$a, b = p$b), mixtureWeights = c(0.5, 0.6)),
@@ -350,7 +350,7 @@ test_that("an experiment added with c() leaves the mixture invalid", {
 test_that("a mixture's allele frequency is its panels' weighted average", {
     # A stochastic sketch records its A1 frequencies; the second half gets
     # its own, so the weights matter.
-    sk <- readGenotypes(test_path("test_data", "test_harmonize_regions.pgen"))
+    sk <- .openPanel(test_path("test_data", "test_harmonize_regions.pgen"))
     half <- seq_len(ncol(sk) / 2)
     a <- sk[, half]
     b <- sk[, -half]

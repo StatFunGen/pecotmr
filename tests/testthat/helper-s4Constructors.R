@@ -57,13 +57,15 @@
 # ===========================================================================
 # FineMappingRow
 # ===========================================================================
-.sc_makeSe <- function(traits = c("ENSG1", "ENSG2"), n_samples = 10) {
+.sc_makeSe <- function(
+    traits = c("ENSG1", "ENSG2"),
+    n_samples = 10,
+    starts = seq(1000L, by = 1000L, length.out = length(traits)),
+    chrom = "chr1"
+) {
     rng <- GenomicRanges::GRanges(
-        seqnames = rep("chr1", length(traits)),
-        ranges = IRanges::IRanges(
-            start = seq(1000L, by = 1000L, length.out = length(traits)),
-            width = 500L
-        )
+        seqnames = rep(chrom, length.out = length(traits)),
+        ranges = IRanges::IRanges(start = starts, width = 500L)
     )
     names(rng) <- traits
     expr <- matrix(

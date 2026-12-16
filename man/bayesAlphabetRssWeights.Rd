@@ -31,7 +31,7 @@ z / sqrt(z^2 + n - 2), with n the median of \code{n}.}
 
 \item{ldReference}{The LD reference the statistics' variants are matched
 to by \code{stat$variantNames}: a genotype panel (see
-\code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+\code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 \code{\link{LdMatrix}}.}
 
 \item{method}{The prior: \code{"bayesA"}, \code{"bayesB"},

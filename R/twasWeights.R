@@ -232,7 +232,7 @@ setClass(
 #' @param jointTraits Optional character vector for cross-trait joints. Same
 #'   shape as \code{jointStudies}.
 #' @param ldReference The LD reference the weights were derived against --
-#'   a genotype panel (see \code{\link{readGenotypes}}), a
+#'   a genotype panel (see \code{\link{GenotypeFile}}), a
 #'   \code{GenotypeMixture} or an \code{LdMatrix} -- used for every entry,
 #'   or a list with one per entry; \code{NULL} for individual-level fits.
 #'   Each distinct reference is stored once, and a gene's methods share one.
@@ -3734,7 +3734,7 @@ twasWeightsCv <- function(
 #' @param weightsDataType Character or \code{NULL}. The molecular type recorded
 #'   on the weights (e.g. \code{"expression"}).
 #' @param ldReference An LD reference (a genotype panel, see
-#'   \code{\link{readGenotypes}}, a \code{GenotypeMixture} or an
+#'   \code{\link{GenotypeFile}}, a \code{GenotypeMixture} or an
 #'   \code{LdMatrix}) to record on the weights, or \code{NULL}.
 #' @param seed Integer or \code{NULL}. When supplied, seeds the main-process
 #'   RNG and the streams the methods draw from (see \code{BPPARAM}). The

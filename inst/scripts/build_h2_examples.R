@@ -53,9 +53,9 @@ chr22 <- blocks[blocks$chr == "chr22", ]
 chr22 <- head(chr22[order(chr22$start), ], N_BLOCKS)
 message("Reading the chr22 population LD over ", nrow(chr22), " blocks...")
 
-# The MWE reference is a stochastic sketch of 60 people; readGenotypes()
-# records their real allele frequencies on the panel from its .afreq.
-panel <- readGenotypes(
+# The MWE reference is a stochastic sketch of 60 people; GenotypeFile()
+# records their real allele frequencies from its .afreq when it opens it.
+panel <- GenotypeFile(
     plink2Prefix = file.path(refDir, "chr22", "protocol_example.LD.chr22")
 )
 gr <- SummarizedExperiment::rowRanges(panel)

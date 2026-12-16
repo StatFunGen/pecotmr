@@ -14,7 +14,7 @@
 NULL
 
 # =============================================================================
-# Main reader method -- returns a GenotypeHandle
+# Panel readers -- GenotypeFile() opens genotypes through these
 # =============================================================================
 
 # Abort on an unrecognized genotype format. A named helper so a switch() default
@@ -28,60 +28,6 @@ NULL
     }
     abort(msg)
 }
-
-#' @rdname readGenotypes
-#' @export
-setMethod(
-    "readGenotypes",
-    signature(path = "character"),
-    function(path, format = NULL, vcfArgs = list()) {
-        .readGenotypePanel(path, format = format, vcfArgs = vcfArgs)
-    }
-)
-
-#' @rdname readGenotypes
-#' @export
-setMethod(
-    "readGenotypes",
-    signature(path = "missing"),
-    function(
-        path,
-        plink1Prefix = NULL,
-        plink2Prefix = NULL,
-        bed = NULL,
-        bim = NULL,
-        fam = NULL,
-        pgen = NULL,
-        pvar = NULL,
-        psam = NULL,
-        ldMeta = NULL,
-        block = NULL,
-        genoMeta = NULL,
-        chroms = NULL,
-        format = NULL,
-        vcfArgs = list()
-    ) {
-        # The keyword sources are declared here rather than absorbed by `...`
-        # and forwarded, so a misspelled source is an error at the call
-        # rather than a silently unset one.
-        .genotypePanelFromSources(
-            plink1Prefix = plink1Prefix,
-            plink2Prefix = plink2Prefix,
-            bed = bed,
-            bim = bim,
-            fam = fam,
-            pgen = pgen,
-            pvar = pvar,
-            psam = psam,
-            ldMeta = ldMeta,
-            block = block,
-            genoMeta = genoMeta,
-            chroms = chroms,
-            format = format,
-            vcfArgs = vcfArgs
-        )
-    }
-)
 
 # The panel a keyword source names: exactly one source, checked as
 # GenotypeHandle() checks it. A PLINK2 triplet is read through a handle, a
@@ -149,7 +95,7 @@ setMethod(
 # GenotypeHandle.
 # @noRd
 .readGenotypePanel <- function(path, format = NULL, vcfArgs = list()) {
-    format <- format %||% .requireGenotypeFormat(path, "readGenotypes")
+    format <- format %||% .requireGenotypeFormat(path, "GenotypeFile")
     if (!is_in(format, .DOSAGE_PANEL_FORMATS)) {
         return(.genotypeExperiment(.readGenotypeHandle(path, format = format)))
     }
@@ -158,11 +104,11 @@ setMethod(
 
 # The handle behind a panel of a format a GenotypeHandle reads: PLINK2 or
 # BGEN. Internal: the handle is the seed layer, and the
-# handle-construction machinery below calls this rather than readGenotypes()
+# handle-construction machinery below calls this rather than GenotypeFile()
 # so it does not wrap and immediately unwrap a panel on every hop.
 # @noRd
 .readGenotypeHandle <- function(path, format = NULL) {
-    format <- format %||% .requireGenotypeFormat(path, "readGenotypes")
+    format <- format %||% .requireGenotypeFormat(path, "GenotypeFile")
     switch(
         format,
         "plink2" = .makePlink2Handle(path),
@@ -171,7 +117,7 @@ setMethod(
         "gds" = ,
         "plink1" = abort(c(
             glue("A {format} file is read as a genotype panel, not a handle."),
-            i = "Read it with readGenotypes()."
+            i = "Open it with GenotypeFile()."
         )),
         .abortUnsupportedFormat(format)
     )
@@ -399,24 +345,22 @@ extractBlockGenotypes <- function(handle, snpIdx, meanImpute = TRUE) {
 }
 
 # A genotype panel as a RangedSummarizedExperiment: variants x samples,
-# dosages read lazily through the handle, optional per-sample covariates as
-# colData. Nothing is read here -- `genotypeDelayedArray()` only describes
-# the panel. Shared by QtlDataset's genotype experiment and the LD sketch,
-# which are the same object with different provenance.
+# dosages read lazily through the handle, one colData row per sample and no
+# covariates. A GenotypeFile's panel is assembled from its parts, and a
+# panel is returned with whatever covariates its colData carries, given the
+# records a panel carries when it was built from a GenotypeFile's parts
+# (.withPanelRecords()). Nothing is read here -- `genotypeDelayedArray()`
+# only describes the panel. Shared by QtlDataset's genotype experiment and
+# the LD sketch, which are the same object with different provenance.
 # @noRd
-.genotypeExperiment <- function(genotypes, genotypeCovariates = NULL) {
+.genotypeExperiment <- function(genotypes) {
+    if (methods::is(genotypes, "GenotypeFile")) {
+        return(.genotypeFilePanel(genotypes))
+    }
     if (methods::is(genotypes, "RangedSummarizedExperiment")) {
-        return(.genotypeExperimentCovariates(genotypes, genotypeCovariates))
+        return(.withPanelRecords(genotypes))
     }
     dosage <- genotypeDelayedArray(genotypes)
-    # An LD panel carries no per-sample covariates; a QTL dataset's genotype
-    # experiment does.
-    gCov <- if (is.null(genotypeCovariates)) {
-        matrix(numeric(0), nrow = 0L, ncol = 0L)
-    } else {
-        as.matrix(genotypeCovariates)
-    }
-    cd <- .genotypeColData(gCov, colnames(dosage))
     # A stochastic sketch's dosages are projections, so its real sample count
     # and allele frequencies are recorded from its sidecar here, once; and
     # where the genotypes come from is recorded for what needs the file
@@ -428,23 +372,23 @@ extractBlockGenotypes <- function(handle, snpIdx, meanImpute = TRUE) {
                 genotypes,
                 .panelRowNames(snpInfo(genotypes))
             ),
-            colData = cd,
+            colData = S4Vectors::DataFrame(row.names = colnames(dosage)),
             metadata = list(genotypeSource = .genotypeSourceRecord(genotypes))
         ),
         .sketchProjectionRecord(genotypes)
     )
 }
 
-# Attach covariates to a panel the caller already built. Used when a public
-# entry point is handed a panel rather than a handle: rebuilding the panel from
-# the handle would discard any subsetting the caller had applied, since the
-# DelayedArray's seed is the whole file either way.
+# `panel` with `covariates` -- a samples x covariates matrix, its rows named
+# by sample or else one per panel sample in order -- as its colData, matched
+# to its samples by name (.genotypeColData()). The manifest loaders' route to
+# a QtlDataset's genotype covariates, which they read from a file. An empty
+# matrix, given when there is no file, leaves the panel's own colData.
 # @noRd
-.genotypeExperimentCovariates <- function(panel, genotypeCovariates) {
-    gCov <- if (is.null(genotypeCovariates)) {
-        matrix(numeric(0), nrow = 0L, ncol = 0L)
-    } else {
-        as.matrix(genotypeCovariates)
+.panelWithCovariates <- function(panel, covariates) {
+    gCov <- as.matrix(covariates)
+    if (ncol(gCov) == 0L || nrow(gCov) == 0L) {
+        return(panel)
     }
     SummarizedExperiment::`colData<-`(
         panel,
@@ -461,7 +405,7 @@ extractBlockGenotypes <- function(handle, snpIdx, meanImpute = TRUE) {
 # through a GenotypeHandle's GhSeed, in a format a handle may no longer read,
 # and a stochastic sketch saved then lacks the real sample count and allele
 # frequencies it is read with today (.withLdProjection()). Such a panel is
-# read again from its files, as readGenotypes() reads them, and cut to the
+# read again from its files, as GenotypeFile() opens them, and cut to the
 # variants and samples it held. Only the files' variant and sample lists and
 # a sketch's sidecar are read, never genotypes, and nothing is written.
 # =============================================================================
@@ -476,22 +420,32 @@ extractBlockGenotypes <- function(handle, snpIdx, meanImpute = TRUE) {
 # (updateObject()).
 # @noRd
 .updatePanel <- function(panel) {
-    panel <- .asLdRef(panel)
-    if (.ldIsMixtureRef(panel)) {
-        return(.slimMixture(panel))
+    recorded <- .panelRecordsSource(panel)
+    ref <- .asLdRef(panel)
+    if (.ldIsMixtureRef(ref)) {
+        return(.slimMixture(ref))
     }
-    if (.ldIsMatrixRef(panel)) {
-        return(updateObject(panel))
+    if (.ldIsMatrixRef(ref)) {
+        return(updateObject(ref))
     }
-    handle <- .ldRefHandle(panel)
+    handle <- .ldRefHandle(ref)
     if (!is.null(handle)) {
         source <- .genotypeSourceRecord(handle)
-        recorded <- !is.null(S4Vectors::metadata(panel)$genotypeSource)
         if (!recorded || is_in(source$format, .DOSAGE_PANEL_FORMATS)) {
-            return(.rereadPanel(panel, source))
+            return(.rereadPanel(ref, source))
         }
     }
-    .slimPanel(panel)
+    .slimPanel(ref)
+}
+
+# FALSE for a panel saved before panels recorded where their genotypes come
+# from, which carries no record in its metadata: asked before .asLdRef()
+# gives it one. A bare handle is made a panel that records it
+# (.genotypeExperiment()).
+# @noRd
+.panelRecordsSource <- function(x) {
+    !methods::is(x, "RangedSummarizedExperiment") ||
+        !is.null(S4Vectors::metadata(x)$genotypeSource)
 }
 
 # `panel` without the copies of its variants' labels that a panel saved
@@ -649,14 +603,24 @@ extractBlockGenotypes <- function(handle, snpIdx, meanImpute = TRUE) {
 
 # Per-sample covariates as a colData aligned to the panel's sample order.
 # Samples the covariate matrix does not name get NA rather than being
-# dropped: the assay still has a column for them.
+# dropped: the assay still has a column for them, as a genotype file often
+# holds more samples than have covariates. A row naming no sample of the
+# panel is an error rather than dropped, as it most often means the two
+# name their samples differently (FID_IID against IID).
 # @noRd
 .genotypeColData <- function(gCov, sampleIds) {
-    empty <- S4Vectors::DataFrame(row.names = sampleIds)
-    if (ncol(gCov) == 0L || nrow(gCov) == 0L) {
-        return(empty)
-    }
     named <- .genotypeCovariateRownames(gCov, sampleIds)
+    unknown <- setdiff(rownames(named), sampleIds)
+    if (length(unknown) > 0L) {
+        abort(c(
+            glue(
+                "{length(unknown)} row(s) of 'genotypeCovariates' name no ",
+                "sample of the genotypes: ",
+                "{str_flatten(head(unknown, 5L), ', ')}."
+            ),
+            i = "Name its rows by the genotype files' sample ids."
+        ))
+    }
     S4Vectors::DataFrame(
         named[match(sampleIds, rownames(named)), , drop = FALSE],
         row.names = sampleIds
@@ -1661,7 +1625,7 @@ matchVariantsToKeep <- function(variantInfo, keepVariantsPath) {
 #'
 #' Auto-detects PLINK2 (.pgen/.pvar[.zst]/.psam), PLINK1 (.bed/.bim/.fam), VCF
 #' (.vcf.gz/.vcf.bgz, bgzipped with a tabix index), GDS (.gds) or BGEN (.bgen)
-#' format, reads the file as a panel with \code{\link{readGenotypes}} and
+#' format, reads the file as a panel with \code{\link{GenotypeFile}} and
 #' loads the region's dosages. If a stochastic genotype sidecar file (.afreq
 #' or .stochastic_meta.tsv) is found alongside the genotype file, non-integer
 #' dosages are automatically rescaled using the stored U_MIN/U_MAX values.
@@ -2893,11 +2857,19 @@ loadGenotypeRegion <- function(
 # The panel of a per-chromosome VCF, GDS or PLINK1 set: the shards' panels
 # stacked -- DelayedArray binds their assays, so nothing is read -- recording
 # each chromosome's file as a sharded GenotypeHandle does. Every shard must
-# hold the same samples, in the same order.
+# hold the same samples, in the same order. The assays are bound as their
+# seeds hold them, named by sample only: the variants' names are the
+# rowRanges', so the set keeps no copy of them, and each file's rows stay a
+# block of its own seed (.stackSourceRecord()).
 # @noRd
 .stackDosagePanels <- function(panels, format, metaPath, paths) {
     .stackCheckSamples(panels, paths)
-    dosages <- unname(map(panels, .seDosage))
+    dosages <- unname(map(
+        panels,
+        SummarizedExperiment::assay,
+        i = "dosage",
+        withDimnames = FALSE
+    ))
     SummarizedExperiment::SummarizedExperiment(
         assays = list(
             dosage = exec(BiocGenerics::rbind, !!!dosages)

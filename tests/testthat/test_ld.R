@@ -253,7 +253,7 @@ test_that("resolveLdSource tells the format of the genotypes metadata names", {
     }
 })
 
-test_that("resolveLdSource tells a file's format as readGenotypes does", {
+test_that("resolveLdSource tells a file's format as GenotypeFile does", {
     # A .vcf.bgz is a VCF, and an extension's case does not matter.
     dir <- withr::local_tempdir()
     files <- file.path(dir, c("x.vcf.bgz", "x.VCF.GZ", "x.GDS", "x.Bgen"))
@@ -1113,7 +1113,7 @@ test_that("computeLd on a GDS panel uses the in-memory path", {
     # onDisk = TRUE rather than a silent consequence of the panel's format.
     skip_if_not_installed("gdsfmt")
     skip_if_not_installed("GDSArray")
-    panel <- readGenotypes(test_path("test_data", "test_variants.gds"))
+    panel <- .openPanel(test_path("test_data", "test_variants.gds"))
     R <- computeLd(panel, snpIdx = 1:6, backend = "internal")
     expect_equal(dim(R), c(6L, 6L))
     expect_true(all(is.finite(R)))
@@ -1290,7 +1290,7 @@ test_that(".ldFromRef rejects an ldReference that is not a genotype panel", {
             "not_a_handle",
             c("chr1:100:A:G", "chr1:200:A:G")
         ),
-        "ldReference must be a genotype panel"
+        "ldReference must be a GenotypeFile, a genotype panel"
     )
 })
 
@@ -2125,7 +2125,7 @@ test_that(".panelAfreqMaf refuses a partial sidecar and reads any format's", {
     # The sidecar is the file's, not the format's: the PLINK1 fileset beside
     # the same .afreq reads the same frequencies.
     skip_if_not_installed("PlinkMatrix")
-    bed <- readGenotypes(plink1Prefix = test_path("test_data/test_variants"))
+    bed <- .openPanel(plink1Prefix = test_path("test_data/test_variants"))
     bedIds <- as.character(SummarizedExperiment::rowRanges(bed)$SNP)
     expect_equal(.pvfAfreqMaf(bed, bedIds), .pvfAfreqMaf(handle, bedIds))
 })
@@ -2229,15 +2229,15 @@ test_that("every panel access route rejects a NULL sketch the same way", {
 test_that("a non-panel sketch is rejected by every route", {
     expect_error(
         pecotmr:::.ldRefRanges("not a panel"),
-        "must be a genotype panel"
+        "must be a GenotypeFile, a genotype panel"
     )
     expect_error(
         pecotmr:::.ctwasPanelFor("not a panel"),
-        "must be a genotype panel"
+        "must be a GenotypeFile, a genotype panel"
     )
     expect_error(
         pecotmr:::.ldRefDosage("not a panel", 1L),
-        "must be a genotype panel"
+        "must be a GenotypeFile, a genotype panel"
     )
 })
 
@@ -2273,7 +2273,7 @@ test_that("panel identity uses the allele-repaired ids for comparison", {
 
     # An rsID panel is keyed by the ids rendered from its ranges and
     # alleles, which harmonized ids meet; its labels key a query of labels.
-    panel <- readGenotypes(
+    panel <- .openPanel(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )
     expect_equal(
@@ -2290,7 +2290,7 @@ test_that("an rsID panel is matched by position and alleles", {
     # Keyed by its labels, it matched no harmonized id, so every LD lookup
     # against it came back empty.
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(
+    panel <- .openPanel(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )[1:20, ]
     ids <- pecotmr:::.grVariantIds(SummarizedExperiment::rowRanges(panel))
@@ -2576,7 +2576,7 @@ test_that(".dropCollinearPickCor is reproducible under a seed", {
 # ---------------------------------------------------------------------------
 
 test_that("computeLd(panel) defaults to the panel's whole variant set", {
-    panel <- readGenotypes(
+    panel <- .openPanel(
         path = test_path("test_data", "test_variants.gds"),
         format = "gds"
     )
@@ -2591,7 +2591,7 @@ test_that("computeLd(panel) defaults to the panel's whole variant set", {
 test_that("computeLd(onDisk) defaults to every variant in the panel", {
     skip_if_not_installed("SNPRelate")
     skip_if_not_installed("GDSArray")
-    panel <- readGenotypes(test_path("test_data", "test_variants.gds"))
+    panel <- .openPanel(test_path("test_data", "test_variants.gds"))
     R <- computeLd(panel, backend = "snprelate", onDisk = TRUE)
     expect_equal(dim(R), c(nrow(panel), nrow(panel)))
     expect_identical(
@@ -2607,7 +2607,7 @@ test_that("computeLd(onDisk) refuses a SeqArray GDS panel", {
     skip_if_not_installed("SeqArray")
     skip_if_not_installed("GDSArray")
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), c("s1", "s2", "s3"))
-    panel <- suppressWarnings(readGenotypes(.writeTestSeqArray(vcf)))
+    panel <- suppressWarnings(.openPanel(.writeTestSeqArray(vcf)))
     expect_error(
         computeLd(panel, backend = "snprelate", onDisk = TRUE),
         "is a SeqArray GDS file"
@@ -2617,7 +2617,7 @@ test_that("computeLd(onDisk) refuses a SeqArray GDS panel", {
 test_that("cutting a VCF panel's rows cuts its seed too", {
     skip_if_not_installed("VariantAnnotation")
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), c("s1", "s2", "s3"))
-    panel <- suppressWarnings(readGenotypes(vcf))
+    panel <- suppressWarnings(.openPanel(vcf))
     dosageSeed <- function(x) {
         DelayedArray::seed(SummarizedExperiment::assay(x, "dosage"))
     }
@@ -2638,7 +2638,7 @@ test_that("cutting a VCF panel's rows cuts its seed too", {
 test_that("computeLd(onDisk) applies shrinkage toward the identity", {
     skip_if_not_installed("SNPRelate")
     skip_if_not_installed("GDSArray")
-    handle <- readGenotypes(test_path("test_data", "test_variants.gds"))
+    handle <- .openPanel(test_path("test_data", "test_variants.gds"))
     idx <- 1:6
     plain <- computeLd(
         handle,
@@ -2664,7 +2664,7 @@ test_that("computeLd(onDisk) applies shrinkage toward the identity", {
 test_that("onDisk LD matches the in-memory path on complete data", {
     skip_if_not_installed("SNPRelate")
     skip_if_not_installed("GDSArray")
-    handle <- readGenotypes(test_path("test_data", "test_variants.gds"))
+    handle <- .openPanel(test_path("test_data", "test_variants.gds"))
     idx <- c(4L, 1L, 6L, 2L, 5L, 3L)
     onDisk <- computeLd(
         handle,
@@ -2681,7 +2681,7 @@ test_that("onDisk LD matches the in-memory path on complete data", {
 test_that("onDisk LD labels and orders by the request", {
     skip_if_not_installed("SNPRelate")
     skip_if_not_installed("GDSArray")
-    handle <- readGenotypes(test_path("test_data", "test_variants.gds"))
+    handle <- .openPanel(test_path("test_data", "test_variants.gds"))
     idx <- c(4L, 1L, 6L, 2L, 5L, 3L)
     R <- computeLd(handle, snpIdx = idx, backend = "snprelate", onDisk = TRUE)
     # snpgdsLDMat() returns file order and labels nothing; both are corrected.
@@ -2696,8 +2696,8 @@ test_that("onDisk LD is refused where it cannot be honoured", {
     skip_if_not_installed("SNPRelate")
     skip_if_not_installed("GDSArray")
     skip_if_not_installed("PlinkMatrix")
-    gds <- readGenotypes(test_path("test_data", "test_variants.gds"))
-    plink <- readGenotypes(
+    gds <- .openPanel(test_path("test_data", "test_variants.gds"))
+    plink <- .openPanel(
         plink1Prefix = test_path("test_data", "test_variants")
     )
     expect_error(
@@ -2736,7 +2736,7 @@ test_that("a PLINK1 panel cut to a few variants keeps only those", {
     # Its seed is cut with it, so a saved panel carries the kept variants'
     # metadata only, and reads them back from the file.
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(
+    panel <- .openPanel(
         plink1Prefix = test_path("test_data", "test_variants")
     )
     cut <- pecotmr:::.panelSubsetRows(panel, c(3L, 10L, 200L))
@@ -2752,7 +2752,7 @@ test_that("a panel that is already a subset is cut over its seed too", {
     # Positions, not names, say which seed rows a panel holds, so a row or
     # column subset is cut over the seed's own rows.
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(
+    panel <- .openPanel(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )
     seedRows <- function(x) dim(pecotmr:::.panelSeed(x))[[1L]]
@@ -2854,7 +2854,7 @@ test_that("ldPruneByCorrelation forwards methodArgs to SNPRelate", {
 # A panel of real genotypes, and the LdMatrix holding exactly its LD.
 .ldrefPair <- function(nSamples = 100L) {
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(file.path(geno_test_data_dir, "test_variants.bed"))
+    panel <- .openPanel(file.path(geno_test_data_dir, "test_variants.bed"))
     ld <- LdMatrix(
         unname(computeLd(panel)),
         variants = SummarizedExperiment::rowRanges(panel),
@@ -2866,7 +2866,7 @@ test_that("ldPruneByCorrelation forwards methodArgs to SNPRelate", {
 # The stochastic-sketch fixture: 100 pseudo-samples projected from 50 real
 # ones, with an .afreq that carries U_MIN / U_MAX.
 .ldrefSketch <- function() {
-    readGenotypes(file.path(geno_test_data_dir, "test_harmonize_regions.pgen"))
+    .openPanel(file.path(geno_test_data_dir, "test_harmonize_regions.pgen"))
 }
 
 test_that("an LdMatrix gives the same LD as the panel it was built from", {
@@ -3027,7 +3027,7 @@ test_that("a stochastic sketch records its real size and frequencies", {
     expect_true(pecotmr:::.ldRefIsProjection(sub))
     expect_equal(pecotmr:::.ldRefAf(sub), pecotmr:::.ldRefAf(sketch)[3:5])
     # A panel of real genotypes records nothing.
-    real <- readGenotypes(file.path(geno_test_data_dir, "test_variants.pgen"))
+    real <- .openPanel(file.path(geno_test_data_dir, "test_variants.pgen"))
     expect_false(pecotmr:::.ldRefIsProjection(real))
     expect_null(pecotmr:::.ldRefAf(real))
 })
@@ -3291,7 +3291,7 @@ test_that("a sketch's .afreq sidecar is read beside a file of any format", {
         U_MAX = 1
     )
     readr::write_tsv(afreq, str_c(str_remove(fx$path, "\\.bgen$"), ".afreq"))
-    panel <- readGenotypes(fx$path)
+    panel <- .openPanel(fx$path)
     expect_equal(pecotmr:::.ldRefProjection(panel)$nSamples, 100L)
     expect_equal(SummarizedExperiment::rowRanges(panel)$AF, freq)
     # The same sidecar also answers the panel filter's MAF.
@@ -3310,15 +3310,26 @@ test_that("a panel held in memory serves as an LD reference", {
     # reads through no handle and records no file, and every LD route reads
     # it as it reads the same genotypes from disk.
     skip_if_not_installed("PlinkMatrix")
-    disk <- readGenotypes(test_path("test_data", "test_variants.bed"))[1:20, ]
+    disk <- .openPanel(test_path("test_data", "test_variants.bed"))[1:20, ]
+    dosage <- as.matrix(SummarizedExperiment::assay(disk, "dosage"))
     mem <- SummarizedExperiment::SummarizedExperiment(
-        assays = list(
-            dosage = as.matrix(SummarizedExperiment::assay(disk, "dosage"))
-        ),
+        assays = list(dosage = dosage),
         rowRanges = SummarizedExperiment::rowRanges(disk)
     )
     expect_null(pecotmr:::.ldRefHandle(mem))
     expect_null(pecotmr:::.ldRefSource(mem))
+    # Nor does one whose dosages are bound from arrays held in memory: only
+    # files' seeds bound by rows are a per-chromosome set.
+    bound <- SummarizedExperiment::SummarizedExperiment(
+        assays = list(
+            dosage = BiocGenerics::rbind(
+                DelayedArray::DelayedArray(dosage[1:10, ]),
+                DelayedArray::DelayedArray(dosage[11:20, ])
+            )
+        ),
+        rowRanges = SummarizedExperiment::rowRanges(disk)
+    )
+    expect_null(pecotmr:::.ldRefSource(bound))
     expect_match(pecotmr:::.ldRefLabel(mem), "held in memory")
     expect_equal(computeLd(mem), computeLd(disk))
     expect_equal(

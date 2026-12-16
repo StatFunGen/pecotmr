@@ -3,7 +3,7 @@
 # -----------------------------------------------------------------------------
 # An LD correlation matrix the caller supplies, over the variants it
 # describes. This is one of the two ways LD enters pecotmr. The other is a
-# genotype panel (readGenotypes()), which is read lazily from disk; pecotmr
+# genotype panel (GenotypeFile()), which is read lazily from disk; pecotmr
 # never reads a pre-computed matrix from disk, so a matrix is built in memory
 # by the caller and handed over whole.
 # =============================================================================
@@ -27,7 +27,7 @@ setClassUnion("matrix_OR_dspMatrix", c("matrix", "dspMatrix"))
 #'   \code{AF} (the frequency of \code{A1}).
 #'
 #'   The other kind of LD reference is a genotype panel (see
-#'   \code{\link{readGenotypes}}), which pecotmr reads from disk on demand. A
+#'   \code{\link{GenotypeFile}}), which pecotmr reads from disk on demand. A
 #'   matrix carries no genotypes, so the steps that need them are not
 #'   available with one: the panel missingness filter, and RAiSS's
 #'   singular-value route (RAiSS falls back to the matrix itself). Steps that

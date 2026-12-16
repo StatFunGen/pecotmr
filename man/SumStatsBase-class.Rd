@@ -68,7 +68,7 @@ The rows are stored compactly: a column recomputed exactly from
 \describe{
 \item{\code{ldReference}}{A named list of the LD references the rows were
 harmonized against and every pipeline reads LD from, each a genotype
-panel (see \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}}
+panel (see \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}}
 or an \code{\link{LdMatrix}}. Each distinct reference is stored once, and
 the \code{ldReference} column of \code{mcols} names the entry each row
 uses, so rows can sit on different references. Optional: an LD-free row

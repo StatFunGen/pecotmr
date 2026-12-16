@@ -7,7 +7,7 @@ NULL
 #'   \code{b} with \code{seb}.
 #' @param ldReference The LD reference the statistics' variants are matched
 #'   to by \code{stat$variantNames}: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}. \code{mr.ash.rss} takes an LD matrix, which is
 #'   formed from the reference over these variants.
 #' @param varY Variance of the phenotype, or \code{NULL} (default) to fit on
@@ -87,7 +87,7 @@ mrashRssWeights <- function(
     )
     prior <- .mrashRssPrior(s0, w0, inp)
     perm <- .mrashRssOrder(ordering, inp, prior, methodArgs)
-    R <- .rssLdMatrix(stat, ldReference, "mrashRssWeights", perm)
+    R <- .rssLdMatrix(stat, .ldRefOpen(ldReference), "mrashRssWeights", perm)
     callArgs <- .mrashRssCallArgs(inp, R, prior, methodArgs, perm)
     model <- .mrashRssUnpermute(exec(mr.ash.rss, !!!callArgs), perm)
     if (identical(retention, "none")) {
@@ -430,7 +430,7 @@ prsCs <- function(
 #'   z / sqrt(z^2 + n - 2), with n the median of \code{n}.
 #' @param ldReference The LD reference the statistics' variants are matched
 #'   to by \code{stat$variantNames}: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}. A genotype reference's LD is used through its
 #'   standardized genotypes, never formed as a matrix.
 #' @param fitRetention How much of the fit is kept as the \code{"fit"}
@@ -475,7 +475,7 @@ prsCsWeights <- function(
 ) {
     fitRetention <- arg_match(fitRetention)
     .assertMethodOptions(methodArgs, "PrsCsOptions", "methodArgs")
-    ld <- .rssLdSource(stat, ldReference, "prsCsWeights")
+    ld <- .rssLdSource(stat, .ldRefOpen(ldReference), "prsCsWeights")
     n <- median(stat$n)
     bhat <- .rssMarginalCor(stat, n = n, p = .ldSourceSize(ld))
     .rssValidateSource(bhat, ld, n)
@@ -747,7 +747,7 @@ sdpr <- function(
 #'   z / sqrt(z^2 + n - 2), with n the median of \code{n}.
 #' @param ldReference The LD reference the statistics' variants are matched
 #'   to by \code{stat$variantNames}: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}. A genotype reference's LD is used through its
 #'   standardized genotypes and not formed as a matrix, except under
 #'   \code{optLlk = 2} when the per-variant sample sizes and arrays are
@@ -788,7 +788,7 @@ sdprWeights <- function(
 ) {
     fitRetention <- arg_match(fitRetention)
     .assertMethodOptions(methodArgs, "SdprOptions", "methodArgs")
-    ld <- .rssLdSource(stat, ldReference, "sdprWeights")
+    ld <- .rssLdSource(stat, .ldRefOpen(ldReference), "sdprWeights")
     n <- median(stat$n)
     bhat <- .rssMarginalCor(stat, n = n, p = .ldSourceSize(ld))
     .rssValidateSource(bhat, ld, n)
@@ -1046,7 +1046,7 @@ mrmashWeights <- function(
 #'   wins).
 #' @param ldReference The LD reference the statistics' variants are matched
 #'   to by \code{stat$variantNames}: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}. \code{mr.mash.rss} is given the LD over these
 #'   variants: a factor of it for a genotype panel or a
 #'   \code{GenotypeMixture} (its \code{X}), so the variants x variants
@@ -1147,7 +1147,7 @@ mrmashRssWeights <- function(
     if (is.null(mrmashRssFit)) {
         mrmashRssFit <- .mrmashRssComputeFit(
             stat,
-            .rssConditionLd(stat, ldReference, "mrmashRssWeights"),
+            .rssConditionLd(stat, .ldRefOpen(ldReference), "mrmashRssWeights"),
             dataDrivenPriorMatrices,
             canonicalPriorMatrices,
             S0,
@@ -3833,7 +3833,7 @@ bayesRWeights <- function(
 #'   z / sqrt(z^2 + n - 2), with n the median of \code{n}.
 #' @param ldReference The LD reference the statistics' variants are matched
 #'   to by \code{stat$variantNames}: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}.
 #' @param method The prior: \code{"bayesA"}, \code{"bayesB"},
 #'   \code{"bayesC"}, \code{"bayesL"}, \code{"bayesN"} or \code{"bayesR"}.
@@ -3932,6 +3932,7 @@ bayesAlphabetRssWeights <- function(
     engine <- .methodBackend(prior, backend, "sumstat")
     lds <- list(shrinkCorr = shrinkCorr, ldProjection = ldProjection)
     .alphabetRssAssert(stat, nIter, nBurnin, thin, lds, nChains)
+    ref <- .ldRefOpen(ldReference)
     run <- list(
         fitter = .alphabetFitters$sumstat[[engine]],
         method = prior,
@@ -3940,8 +3941,8 @@ bayesAlphabetRssWeights <- function(
         thin = thin,
         pi = .alphabetPi(prior, pi),
         methodArgs = .alphabetOptions(methodArgs, "sumstat", prior, engine),
-        h2 = .alphabetRssH2(h2Estimate, h2EstimateParam, stat, ldReference),
-        solverInput = .alphabetRssDense(stat, ldReference, lds, engine)
+        h2 = .alphabetRssH2(h2Estimate, h2EstimateParam, stat, ref),
+        solverInput = .alphabetRssDense(stat, ref, lds, engine)
     )
     fit <- .mcmcChains(
         ".alphabetRssChain",
@@ -4669,7 +4670,7 @@ bayesRRssWeights <- function(
 #'   z / sqrt(z^2 + n - 2), for each variant's own sample size.
 #' @param ldReference The LD reference the statistics' variants are matched
 #'   to by \code{stat$variantNames}: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}.
 #' @param h2Estimate,h2EstimateParam The starting heritability:
 #'   \code{h2Estimate}, a number in [0, 1) or a one-row
@@ -4737,7 +4738,7 @@ ldpred2AutoWeights <- function(
     .ldpred2AssertProportions(pInit, "pInit")
     .ldpred2AssertProportions(pBounds, "pBounds")
     .ldpred2AssertSampler(shrinkCorr, allowJumpSign)
-    inp <- .rssPerVariantInput(stat, ldReference, label)
+    inp <- .rssPerVariantInput(stat, .ldRefOpen(ldReference), label)
     config <- list(
         pInit = pInit,
         h2 = .ldpred2H2(h2Estimate, h2EstimateParam, inp, label),
@@ -4843,7 +4844,7 @@ ldpred2GridWeights <- function(
     .assertMcmcSchedule(nIter, nBurnin, 1L)
     .ldpred2AssertProportions(p, "p")
     .assertShrinkCorr(shrinkCorr)
-    inp <- .rssPerVariantInput(stat, ldReference, label)
+    inp <- .rssPerVariantInput(stat, .ldRefOpen(ldReference), label)
     if (identical(pick, "heldOut")) {
         .rssCheckHeldOutLd(inp$ld, label)
     }
@@ -6413,7 +6414,7 @@ lassosumRss <- function(
 #'   z / sqrt(z^2 + n - 2), with n the median of \code{n}.
 #' @param ldReference The LD reference the statistics' variants are matched
 #'   to by \code{stat$variantNames}: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}. A genotype reference's LD is used through its
 #'   standardized genotypes, never formed as a matrix.
 #' @param backend \code{"pecotmr"} (default), pecotmr's lassosum, or
@@ -6500,7 +6501,7 @@ lassosumRssWeights <- function(
     if (identical(backend, "bigsnpr")) {
         return(.lassosum2Weights(
             stat,
-            ldReference,
+            .ldRefOpen(ldReference),
             s,
             selection,
             fitRetention,
@@ -6509,7 +6510,7 @@ lassosumRssWeights <- function(
     }
     .rssShrinkGridWeights(
         stat,
-        .rssLdSource(stat, ldReference, "lassosumRssWeights"),
+        .rssLdSource(stat, .ldRefOpen(ldReference), "lassosumRssWeights"),
         s %||% c(0.2, 0.5, 0.9, 1.0),
         list(
             method = "lassosum",
@@ -7056,7 +7057,7 @@ penalizedRss <- function(
 #'   z / sqrt(z^2 + n - 2), with n the median of \code{n}.
 #' @param ldReference The LD reference the statistics' variants are matched
 #'   to by \code{stat$variantNames}: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}. A genotype reference's LD is used through its
 #'   standardized genotypes, never formed as a matrix.
 #' @param s Numeric vector of LD shrinkage parameters. Default: \code{c(0.2,
@@ -7107,7 +7108,7 @@ scadRssWeights <- function(
     spec <- .rssPenalty("SCAD", alpha = alpha, gamma = gamma)
     .penalizedRssWeights(
         stat = stat,
-        ldReference = ldReference,
+        ldReference = .ldRefOpen(ldReference),
         spec = spec,
         s = s,
         selection = selection,
@@ -7129,7 +7130,7 @@ scadRssWeights <- function(
 #'   z / sqrt(z^2 + n - 2), with n the median of \code{n}.
 #' @param ldReference The LD reference the statistics' variants are matched
 #'   to by \code{stat$variantNames}: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}. A genotype reference's LD is used through its
 #'   standardized genotypes, never formed as a matrix.
 #' @param s Numeric vector of LD shrinkage parameters. Default: \code{c(0.2,
@@ -7180,7 +7181,7 @@ mcpRssWeights <- function(
     spec <- .rssPenalty("MCP", alpha = alpha, gamma = gamma)
     .penalizedRssWeights(
         stat = stat,
-        ldReference = ldReference,
+        ldReference = .ldRefOpen(ldReference),
         spec = spec,
         s = s,
         selection = selection,
@@ -7252,7 +7253,7 @@ enetRssWeights <- function(
     spec <- .rssPenalty("lasso", alpha = alpha)
     .penalizedRssWeights(
         stat = stat,
-        ldReference = ldReference,
+        ldReference = .ldRefOpen(ldReference),
         spec = spec,
         s = s,
         selection = selection,
@@ -7315,7 +7316,7 @@ ridgeRssWeights <- function(
     assertNumeric(s, lower = 0, any.missing = FALSE)
     .penalizedRssWeights(
         stat = stat,
-        ldReference = ldReference,
+        ldReference = .ldRefOpen(ldReference),
         spec = .rssPenalty("lasso", alpha = 0),
         s = s,
         selection = selection,
@@ -7343,7 +7344,7 @@ ridgeRssWeights <- function(
 #'   z / sqrt(z^2 + n - 2), with n the median of \code{n}.
 #' @param ldReference The LD reference the statistics' variants are matched
 #'   to by \code{stat$variantNames}: a genotype panel (see
-#'   \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+#'   \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 #'   \code{\link{LdMatrix}}. A genotype reference's LD is used through its
 #'   standardized genotypes, never formed as a matrix.
 #' @param penalty L0 variant: \code{"L0"}, \code{"L0L1"}, or \code{"L0L2"}.
@@ -7428,7 +7429,7 @@ l0learnRssWeights <- function(
     )
     .rssShrinkGridWeights(
         stat,
-        .rssLdSource(stat, ldReference, "l0learnRssWeights"),
+        .rssLdSource(stat, .ldRefOpen(ldReference), "l0learnRssWeights"),
         s,
         list(
             method = "l0learn",

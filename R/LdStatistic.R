@@ -202,8 +202,9 @@ setClass(
     if (!isList) {
         abort(c(
             str_c(
-                "`ldReference` must be a genotype panel, an LdMatrix, or a ",
-                "non-empty list of LdMatrix objects (one per LD block)."
+                "`ldReference` must be a GenotypeFile, a genotype panel, an ",
+                "LdMatrix, or a non-empty list of LdMatrix objects (one per ",
+                "LD block)."
             ),
             i = glue("Got {class(ldReference)[[1L]]}.")
         ))

@@ -16,7 +16,7 @@
 
 # Read once, on first use, and shared: the panel is a value, and some forty
 # tests take one. Reading it needs PlinkMatrix, so they skip without it.
-delayedAssign(".toyLdRefPanel", readGenotypes(plink1Prefix = .toyRefPrefix()))
+delayedAssign(".toyLdRefPanel", .openPanel(plink1Prefix = .toyRefPrefix()))
 
 .toyLdRef <- function() {
     skip_if_not_installed("PlinkMatrix")
@@ -1135,16 +1135,19 @@ test_that(".resolveLdRef accepts a genoMeta vector or path, rejects junk", {
         "RangedSummarizedExperiment"
     )
     expect_error(pecotmr:::.resolveLdRef("nonexistent_meta.tsv"))
-    expect_error(pecotmr:::.resolveLdRef(42L), "must be a genotype panel")
+    expect_error(
+        pecotmr:::.resolveLdRef(42L),
+        "must be a GenotypeFile, a genotype panel"
+    )
 })
 
-test_that(".resolveLdRef takes the panel readGenotypes returns", {
-    # readGenotypes() is the only public way to open genotypes now, so the
+test_that(".resolveLdRef takes a panel built from a GenotypeFile", {
+    # GenotypeFile() is the only public way to open genotypes now, so the
     # loaders have to accept its return value wherever they accepted a
     # handle -- as it stands, since a panel need not read through a handle,
     # and one the caller narrowed stays narrowed.
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(plink1Prefix = .toyRefPrefix())
+    panel <- .openPanel(plink1Prefix = .toyRefPrefix())
     expect_identical(pecotmr:::.resolveLdRef(panel), panel)
     narrowed <- panel[1:5, 1:10]
     expect_identical(pecotmr:::.resolveLdRef(narrowed), narrowed)
@@ -1152,7 +1155,7 @@ test_that(".resolveLdRef takes the panel readGenotypes returns", {
 
 test_that(".materializeLdRef and .resolveGenotypes take a panel too", {
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(plink1Prefix = .toyRefPrefix())
+    panel <- .openPanel(plink1Prefix = .toyRefPrefix())
     expect_identical(pecotmr:::.materializeLdRef(panel, "22"), panel)
     expect_identical(
         pecotmr:::.resolveGenotypes(NULL, "s1", NULL, panel),
@@ -1240,7 +1243,7 @@ test_that("ldReference resolves from ldReferencePath; conflicts error", {
 
 test_that("LD containment uses a sharded sketch's chromPaths", {
     skip_if_not_installed("PlinkMatrix")
-    sharded <- readGenotypes(genoMeta = c("22" = .toyRefPrefix()))
+    sharded <- .openPanel(genoMeta = c("22" = .toyRefPrefix()))
     gr <- pecotmr:::.dfToEntryGranges(.toyGwasDf(5))
     expect_silent(pecotmr:::.checkLdContainment(sharded, gr, 0.5, "lbl"))
 })
@@ -1374,7 +1377,8 @@ test_that("loadQtlSumStatsFromManifest attaches varY and honours region", {
 test_that("loadQtlDatasetFromManifest attaches context/genotype covariates", {
     skip_if_not_installed("PlinkMatrix")
     tmp <- withr::local_tempdir()
-    samples <- paste0("S", 1:6)
+    # Samples the genotype files hold, as genotype covariates must name.
+    samples <- head(colnames(.toyLdRef()), 6)
     bed <- .writePhenoBed(file.path(tmp, "ctx.bed"), samples)
     pcov <- .writeCovTsv(file.path(tmp, "pcov.tsv"), samples, npc = 3)
     gcov <- .writeCovTsv(file.path(tmp, "gcov.tsv"), samples, npc = 2)
@@ -1390,6 +1394,40 @@ test_that("loadQtlDatasetFromManifest attaches context/genotype covariates", {
     qd <- loadQtlDatasetFromManifest(manifest)
     expect_equal(ncol(phenotypeCovariates(qd, "ctx")[["ctx"]]), 3L)
     expect_equal(ncol(genotypeCovariates(qd)), 2L)
+    # The covariates sit on the samples they name; the file's other samples
+    # have a row of NA, which genotypeCovariates() leaves out.
+    written <- readr::read_tsv(gcov, show_col_types = FALSE)
+    expect_equal(rownames(genotypeCovariates(qd)), samples)
+    expect_equal(unname(genotypeCovariates(qd)[, "PC1"]), written$PC1)
+    panelCov <- SummarizedExperiment::colData(pecotmr:::.qtlGenotypeSe(qd))
+    expect_equal(nrow(panelCov), ncol(.toyLdRef()))
+    expect_true(all(is.na(panelCov[!is_in(rownames(panelCov), samples), ])))
+})
+
+test_that("genotype covariates naming no sample of the genotypes error", {
+    # A row the genotype files hold no sample for most often means the two
+    # name their samples differently (FID_IID against IID); its covariates
+    # would be lost, so the loader stops rather than drop it.
+    skip_if_not_installed("PlinkMatrix")
+    tmp <- withr::local_tempdir()
+    samples <- head(colnames(.toyLdRef()), 6)
+    bed <- .writePhenoBed(file.path(tmp, "c.bed"), samples)
+    gcov <- .writeCovTsv(
+        file.path(tmp, "g.tsv"),
+        c(samples[1:5], "NOT_IN_FILE"),
+        npc = 2
+    )
+    manifest <- data.frame(
+        context = "ctx",
+        phenotypePath = bed,
+        study = "s",
+        genotypePath = .toyRefPrefix(),
+        stringsAsFactors = FALSE
+    )
+    expect_error(
+        loadQtlDatasetFromManifest(manifest, genotypeCovariates = gcov),
+        "1 row\\(s\\) of 'genotypeCovariates' name no sample.*NOT_IN_FILE"
+    )
 })
 
 test_that("loadQtlDatasetFromManifest reads transposed (QTLtools) covariates", {
@@ -1418,7 +1456,7 @@ test_that("loadQtlDatasetFromManifest reads transposed (QTLtools) covariates", {
 test_that("loadQtlDatasetFromManifest accepts a prefix and matrix covariates", {
     skip_if_not_installed("PlinkMatrix")
     tmp <- withr::local_tempdir()
-    samples <- paste0("S", 1:6)
+    samples <- head(colnames(.toyLdRef()), 6)
     bed <- .writePhenoBed(file.path(tmp, "ctx.bed"), samples)
     manifest <- data.frame(
         context = "ctx",
@@ -1917,7 +1955,7 @@ test_that("covariate file with no shared samples errors", {
 test_that("genotypeCovariates accepts a path string", {
     skip_if_not_installed("PlinkMatrix")
     tmp <- withr::local_tempdir()
-    samples <- paste0("S", 1:6)
+    samples <- head(colnames(.toyLdRef()), 6)
     bed <- .writePhenoBed(file.path(tmp, "c.bed"), samples)
     gcov <- .writeCovTsv(file.path(tmp, "g.tsv"), samples, npc = 2)
     manifest <- data.frame(

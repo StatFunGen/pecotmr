@@ -26,7 +26,7 @@ An \code{LdMatrix} carries one LD correlation matrix together
   \code{AF} (the frequency of \code{A1}).
 
   The other kind of LD reference is a genotype panel (see
-  \code{\link{readGenotypes}}), which pecotmr reads from disk on demand. A
+  \code{\link{GenotypeFile}}), which pecotmr reads from disk on demand. A
   matrix carries no genotypes, so the steps that need them are not
   available with one: the panel missingness filter, and RAiSS's
   singular-value route (RAiSS falls back to the matrix itself). Steps that

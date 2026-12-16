@@ -4,28 +4,27 @@
 \alias{QtlDataset}
 \title{Create a QtlDataset Object}
 \usage{
-QtlDataset(
-  studyName,
-  genotypes,
-  phenotypes,
-  genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0),
-  dataType = NULL,
-  genome = NULL
-)
+QtlDataset(studyName, genotypes, phenotypes, dataType = NULL, genome = NULL)
 }
 \arguments{
 \item{studyName}{Character (length 1). Study identifier.}
 
-\item{genotypes}{A genotype panel (see \code{\link{readGenotypes}}).}
+\item{genotypes}{The genotypes: a genotype panel, a
+\code{RangedSummarizedExperiment} of variants x samples built from a
+\code{\link{GenotypeFile}}'s parts, whose \code{colData} carries the
+genotype-derived covariates (e.g. ancestry PCs), one row per sample, as
+each phenotype's \code{colData} carries its context's; or the
+\code{GenotypeFile} itself, for genotypes without covariates. Give the
+covariates to \code{SummarizedExperiment::SummarizedExperiment(colData
+= )}, which checks their row names against the samples:
+\code{colData<-} does not, and renames the samples instead, so a panel
+whose samples are not named as its files name them is an error. The
+whole panel is passed: subset the dataset afterwards.}
 
 \item{phenotypes}{Named list of \code{SummarizedExperiment} objects, keyed by
 context. Each SE must have \code{rowRanges} carrying trait positions and
 \code{colData} carrying per-context phenotype covariates. The name
 \code{"genotype"} is reserved.}
-
-\item{genotypeCovariates}{Numeric matrix of genotype-derived covariates
-(e.g., ancestry PCs); rows are samples. Becomes the \code{colData} of the
-genotype experiment.}
 
 \item{dataType}{Optional molecular type of each context (\code{"expression"},
 \code{"splicing"}, \code{"methylation"}): free text, one value for every
@@ -48,12 +47,12 @@ A \code{QtlDataset} object.
 }
 \description{
 Construct a \code{QtlDataset}: one study's individual-level
-  QTL data as a \code{MultiAssayExperiment}. The genotype handle becomes a
-  \code{genotype} experiment whose dosage assay reads lazily through it,
-  and each named phenotype \code{SummarizedExperiment} becomes one
-  context experiment. The \code{sampleMap} is derived from the column
-  names actually present in each, so contexts observing different sample
-  subsets are recorded rather than assumed away.
+  QTL data as a \code{MultiAssayExperiment}. The genotype panel becomes a
+  \code{genotype} experiment whose dosage assay reads lazily from the
+  genotype files, and each named phenotype \code{SummarizedExperiment}
+  becomes one context experiment. The \code{sampleMap} is derived from the
+  column names actually present in each, so contexts observing different
+  sample subsets are recorded rather than assumed away.
 }
 \details{
 A \code{QtlDataset} holds data only. Which variants and samples
@@ -67,8 +66,18 @@ A \code{QtlDataset} holds data only. Which variants and samples
 }
 \examples{
 if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-    panel <- readGenotypes(
+    gf <- GenotypeFile(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
+    )
+    # Genotype covariates, one row per sample, named by its id.
+    pcs <- S4Vectors::DataFrame(
+        PC1 = rnorm(ncol(gf)),
+        row.names = colnames(gf)
+    )
+    genotypes <- SummarizedExperiment::SummarizedExperiment(
+        assays = list(dosage = DelayedArray::DelayedArray(gf)),
+        rowRanges = SummarizedExperiment::rowRanges(gf),
+        colData = pcs
     )
     rng <- GenomicRanges::GRanges(
         "chr22",
@@ -78,16 +87,16 @@ if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
     se <- SummarizedExperiment::SummarizedExperiment(
         assays = list(
             expression = matrix(
-                rnorm(ncol(panel)),
+                rnorm(ncol(gf)),
                 1,
-                dimnames = list("ENSG1", colnames(panel))
+                dimnames = list("ENSG1", colnames(gf))
             )
         ),
         rowRanges = rng
     )
     QtlDataset(
         studyName = "s1",
-        genotypes = panel,
+        genotypes = genotypes,
         phenotypes = list(brain = se),
         dataType = "expression"
     )

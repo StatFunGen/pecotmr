@@ -63,14 +63,14 @@ NULL
 #'   Z = rnorm(length(ldScoreExample)),
 #'   N = 100000L)
 #' if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-#'     panel <- readGenotypes(
+#'     ref <- GenotypeFile(
 #'         system.file("extdata", "toy_ref.bed", package = "pecotmr")
 #'     )
 #'     ss <- GwasSumStats(
 #'         studyName = "trait1",
 #'         entry = list(gr),
 #'         genome = unique(unname(GenomeInfoDb::genome(ldScoreExample))),
-#'         ldReference = panel
+#'         ldReference = ref
 #'     )
 #'     # S-LDSC's settings, unstratified.
 #'     sldsc <- H2EstimateParam(
@@ -234,7 +234,7 @@ setGeneric(
 #'         studyName = "trait1",
 #'         entry = list(gr),
 #'         genome = genome,
-#'         ldReference = readGenotypes(
+#'         ldReference = GenotypeFile(
 #'             system.file("extdata", "toy_ref.bed", package = "pecotmr")
 #'         )
 #'     )
@@ -725,106 +725,6 @@ setGeneric("computeLdScores", function(ldRef, annotations = NULL, ...) {
 # I/O generics
 # =============================================================================
 
-#' @title Read a Genotype Panel
-#' @description Read genotype data (VCF, plink1, plink2, GDS or BGEN) as a
-#'   \code{RangedSummarizedExperiment}: variants in \code{rowRanges},
-#'   samples in \code{colData}, and dosages in a \code{DelayedArray} assay
-#'   that reads from the file only when something touches it. Nothing is read
-#'   here beyond the variant and sample metadata.
-#'
-#'   The panel is the same shape a \code{QtlDataset} uses for its genotypes
-#'   and the same shape a collection carries as its \code{ldReference}, so the
-#'   Bioconductor and tidy surfaces apply throughout: subset it with
-#'   \code{panel[i, j]}, ask \code{rowRanges()} for the variants,
-#'   \code{colnames()} for the samples, and hand it to
-#'   \code{\link{computeLd}}.
-#'
-#'   A panel that is not one self-describing file is named by keyword
-#'   instead of by \code{path}: pass \code{plink1Prefix} or
-#'   \code{plink2Prefix} for a triplet stem, \code{bed}/\code{bim}/\code{fam}
-#'   or \code{pgen}/\code{pvar}/\code{psam} for explicit triplet paths,
-#'   \code{genoMeta} for a one-file-per-chromosome panel (optionally narrowed
-#'   with \code{chroms}), or \code{ldMeta} plus \code{block} to resolve a
-#'   block out of an LD-meta table. Exactly one source may be given.
-#' @param path Character, path to a single self-describing genotype file
-#'   (\code{.vcf.gz}, \code{.vcf.bgz}, \code{.gds} or \code{.bgen}). Omit it
-#'   when naming the panel by one of the keyword sources described above.
-#'
-#'   A VCF must be bgzip-compressed with its tabix index (\code{.tbi}) beside
-#'   it, through which its records are read a block at a time; a BCF cannot
-#'   be read. Its dosage is its FORMAT/DS when the header declares one, else
-#'   the copies of the ALT allele in each GT call, a call with a missing
-#'   allele being missing.
-#'
-#'   A GDS file is SNPRelate's, whose genotype codes count the first of each
-#'   SNP's two alleles (A1), or SeqArray's, read like a VCF: its FORMAT/DS
-#'   when it stores one, else its genotype calls.
-#'
-#'   A BGEN file of any layout (BGEN 1.1, 1.2 or 1.3), phased or unphased
-#'   and of any ploidy, needs its \code{.bgi} index beside it and its sample
-#'   ids in the file or in a \code{.sample} file beside it. Its dosage is the
-#'   expected count of A1, from 0 to the sample's ploidy.
-#'
-#'   A PLINK1 fileset, a \code{.bed} with its \code{.bim} and \code{.fam}
-#'   beside it, is read through the PlinkMatrix package: its dosage counts
-#'   each variant's A1 allele, the \code{.bim}'s fifth column, a missing
-#'   call being missing. Its samples are named by the \code{.fam}'s
-#'   individual ids.
-#'
-#'   In a VCF, a SeqArray GDS or a BGEN file, A2 is each record's first (REF)
-#'   allele, and a record with more than one other allele is read, with a
-#'   warning, as one variant per other allele, each counting its own.
-#' @param format Character, one of "vcf", "plink1", "plink2", "gds", "bgen".
-#'   If NULL, inferred from file extension.
-#' @param ... The keyword source arguments described above, plus any further
-#'   arguments forwarded to the format-specific reader.
-#' @param plink1Prefix,plink2Prefix Character. Stem of a plink1
-#'   (\code{.bed}/\code{.bim}/\code{.fam}) or plink2
-#'   (\code{.pgen}/\code{.pvar}/\code{.psam}) triplet, without the extension.
-#' @param bed,bim,fam Character. Explicit paths to the three files of a plink1
-#'   triplet, when they do not share a stem.
-#' @param pgen,pvar,psam Character. Explicit paths to the three files of a
-#'   plink2 triplet, when they do not share a stem.
-#' @param genoMeta One-file-per-chromosome specification: a path to a
-#'   \code{#chr,path} meta file, or a named character vector (names =
-#'   chromosomes, values = payload paths / prefixes). Every file must be of
-#'   one format and hold the same samples in the same order.
-#' @param chroms Optional character vector of chromosomes. Only the
-#'   \code{genoMeta} shards whose chromosome is listed are read; a label may
-#'   be in any style (\code{"chr1"} or \code{"1"}). Meaningful only with
-#'   \code{genoMeta}.
-#' @param ldMeta Path to an LD-meta TSV (columns \code{chrom}, \code{start},
-#'   \code{end}, \code{path}). Requires \code{block}: the row covering it is
-#'   resolved and the file it names is read with the matching backend.
-#' @param block The \code{GRanges} window whose LD block to read out of
-#'   \code{ldMeta}. It chooses a file rather than filtering records: the
-#'   panel is the whole LD block that covers it.
-#' @param vcfArgs Optional named list of arguments forwarded to
-#'   \code{VariantAnnotation::readVcf} when a VCF's records are read (its
-#'   genotypes are read a block at a time, as they are needed).
-#' @return A \code{RangedSummarizedExperiment} of variants x samples.
-#' @seealso \code{\link{computeLd}}
-#' @examples
-#' if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-#'     panel <- readGenotypes(
-#'         system.file("extdata", "toy_ref.bed", package = "pecotmr")
-#'     )
-#'     print(dim(panel))
-#'     print(head(rownames(panel)))
-#'
-#'     # The same panel named by its PLINK1 stem rather than by a file.
-#'     stem <- sub(
-#'         "\\.bed$",
-#'         "",
-#'         system.file("extdata", "toy_ref.bed", package = "pecotmr")
-#'     )
-#'     dim(readGenotypes(plink1Prefix = stem))
-#' }
-#' @export
-setGeneric("readGenotypes", function(path, format = NULL, ...) {
-    standardGeneric("readGenotypes")
-})
-
 #' @title Read Annotations
 #' @description Read genomic annotations from files (BED, BigWig, S-LDSC .annot
 #'   format, or GRanges objects) and create an AnnotationMatrix.
@@ -935,7 +835,7 @@ setGeneric("z", function(x, ...) standardGeneric("z"))
 #'   no size).
 #' @details The genotype handle is the seed layer behind a panel and is not
 #'   part of the public interface; obtain a panel from
-#'   \code{readGenotypes()} and ask it directly.
+#'   \code{GenotypeFile()} and ask it directly.
 #' @examples
 #' data(eqtlRegionExample)
 #' X <- eqtlRegionExample$X[, 1:8]
@@ -1354,7 +1254,7 @@ setGeneric("qcDiagnostics", function(x, ...) {
 
 #' @title Get LD Reference
 #' @description Return the LD references of this object, each a genotype
-#'   panel (see \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}}
+#'   panel (see \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}}
 #'   or an \code{\link{LdMatrix}}.
 #'
 #'   The collections whose rows can sit on different references --
@@ -2411,7 +2311,7 @@ setGeneric("genotypeCovariates", function(x) {
 #' @return A data.frame.
 #' @details The genotype handle is the seed layer behind a panel and
 #'   is not part of the public interface; obtain a panel from
-#'   \code{readGenotypes()} and ask it directly. This table is the READ-PATH
+#'   \code{GenotypeFile()} and ask it directly. This table is the READ-PATH
 #'   view: unlike the panel's \code{rowRanges()} it carries \code{fileIdx},
 #'   the on-disk variant position that keeps reads correct after a handle has
 #'   been row-subset. Callers that only need chrom/pos/alleles should use
@@ -2425,7 +2325,7 @@ setGeneric("snpInfo", function(x) standardGeneric("snpInfo"))
 #' @return Character (length 1): one of "plink1", "plink2", "bgen".
 #' @details The genotype handle is the seed layer behind a panel and
 #'   is not part of the public interface; obtain a panel from
-#'   \code{readGenotypes()} and ask it directly.
+#'   \code{GenotypeFile()} and ask it directly.
 #' @keywords internal
 setGeneric("genotypeFormat", function(x) standardGeneric("genotypeFormat"))
 
@@ -2435,7 +2335,7 @@ setGeneric("genotypeFormat", function(x) standardGeneric("genotypeFormat"))
 #' @return Character vector.
 #' @details The genotype handle is the seed layer behind a panel and
 #'   is not part of the public interface; obtain a panel from
-#'   \code{readGenotypes()} and ask it directly.
+#'   \code{GenotypeFile()} and ask it directly.
 #' @keywords internal
 setGeneric("sampleIds", function(x) standardGeneric("sampleIds"))
 
@@ -2446,7 +2346,7 @@ setGeneric("sampleIds", function(x) standardGeneric("sampleIds"))
 #' @return An external pointer or NULL.
 #' @details The genotype handle is the seed layer behind a panel and
 #'   is not part of the public interface; obtain a panel from
-#'   \code{readGenotypes()} and ask it directly.
+#'   \code{GenotypeFile()} and ask it directly.
 #' @keywords internal
 setGeneric("pgenPtr", function(x) standardGeneric("pgenPtr"))
 
@@ -2530,7 +2430,7 @@ setGeneric("ldBlocks", function(x) standardGeneric("ldBlocks"))
 #'   \code{genotypes()} extracts a dosage block instead.
 #' @details The genotype handle is the seed layer behind a panel and
 #'   is not part of the public interface; obtain a panel from
-#'   \code{readGenotypes()} and ask it directly.
+#'   \code{GenotypeFile()} and ask it directly.
 #' @keywords internal
 setGeneric("genotypeHandle", function(x) {
     standardGeneric("genotypeHandle")
@@ -2942,7 +2842,7 @@ setGeneric("colocGenes", function(x, ...) {
 #'   (\code{"chr21"}), to its path or prefix, possibly empty.
 #' @details The genotype handle is the seed layer behind a panel and
 #'   is not part of the public interface; obtain a panel from
-#'   \code{readGenotypes()} and ask it directly.
+#'   \code{GenotypeFile()} and ask it directly.
 #' @keywords internal
 setGeneric("chromPaths", function(x, ...) standardGeneric("chromPaths"))
 

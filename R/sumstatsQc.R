@@ -2056,8 +2056,11 @@ raissSingleMatrixFromX <- function(
     }
     if (!is.null(genotypes) && !.ldIsGenotypeRef(genotypes)) {
         abort(c(
-            "`genotypes` must be a genotype panel or a GenotypeMixture.",
-            i = "Read one with readGenotypes(), or pass LD as `ldMatrix`."
+            str_c(
+                "`genotypes` must be a GenotypeFile, a genotype panel or a ",
+                "GenotypeMixture."
+            ),
+            i = "Open one with GenotypeFile(), or pass LD as `ldMatrix`."
         ))
     }
     if (.ldIsMatrixRef(ldMatrix) || !is.null(genotypes)) {
@@ -2150,7 +2153,7 @@ raissSingleMatrixFromX <- function(
 #' One call imputes one region, from either of the two kinds of LD reference.
 #' The LD can be given as a square correlation matrix or an
 #' \code{\link{LdMatrix}}, and the imputation then inverts it. Or a genotype
-#' panel from \code{\link{readGenotypes}} can be given instead, and the
+#' panel from \code{\link{GenotypeFile}} can be given instead, and the
 #' imputation then works from the singular value decomposition of its
 #' standardized dosages, never forming the p x p LD matrix (memory and
 #' compute savings when n << p).
@@ -2169,10 +2172,11 @@ raissSingleMatrixFromX <- function(
 #' @param ldMatrix A square LD matrix over \code{refPanel}'s variants, in its
 #'   order, or an \code{LdMatrix} covering them. Provide either
 #'   \code{ldMatrix} or \code{genotypes}, not both.
-#' @param genotypes A genotype panel (see \code{\link{readGenotypes}}) or a
-#'   \code{\link{GenotypeMixture}} covering the variants, as an alternative
-#'   to \code{ldMatrix}. Its dosages are matched to \code{refPanel} by
-#'   variant and allele, mean-imputed and standardized here.
+#' @param genotypes A \code{\link{GenotypeFile}}, a genotype panel built
+#'   from one or a \code{\link{GenotypeMixture}} covering the variants, as an
+#'   alternative to \code{ldMatrix}. Its dosages are matched to
+#'   \code{refPanel} by variant and allele, mean-imputed and standardized
+#'   here.
 #' @param lamb Regularization term added to the diagonal of the ldMatrix.
 #' @param rcond Eigenvalue cutoff for the pseudo-inverse of the known
 #'   variants' LD: directions whose ridged eigenvalue is below \code{rcond}
@@ -2228,7 +2232,7 @@ raiss <- function(
     }
     knownZscores <- .raissCanon(.raissKnownTable(knownZscores))
     refPanel <- .raissCanon(refPanel)
-    ref <- .raissReferenceOf(ldMatrix, genotypes)
+    ref <- .raissReferenceOf(ldMatrix, .ldRefOpen(genotypes))
     if (!is.null(ref)) {
         refPanel <- refPanel %||% .raissRefPanelOf(ref, knownZscores)
     } else if (is.null(refPanel)) {

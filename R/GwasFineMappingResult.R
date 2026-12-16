@@ -145,7 +145,7 @@ setClass(
 #'   reported on the scale of the \code{X} the fit was given. The argument
 #'   exists for a collection assembled by hand, where only the caller knows.
 #' @param ldReference The LD reference the fits were computed against -- a
-#'   genotype panel (see \code{\link{readGenotypes}}), a
+#'   genotype panel (see \code{\link{GenotypeFile}}), a
 #'   \code{GenotypeMixture} or an \code{LdMatrix} -- used for every row, or
 #'   a list with one per row; \code{NULL} for none. Each distinct reference is
 #'   stored once.

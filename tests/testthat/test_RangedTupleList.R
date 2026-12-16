@@ -1115,6 +1115,12 @@ test_that("updateObject reads a collection's saved PLINK1 reference again", {
     )
 })
 
+# `x`, updated, reads its LD reference through the file's own backend.
+.expectRereadFromDosageSeed <- function(x) {
+    again <- updateObject(x)
+    expect_s4_class(.panelSeed(ldReference(again)[[1L]]), "GenotypeDosageSeed")
+}
+
 test_that("updateObject keeps a reference it cannot read again, then retries", {
     skip_if_not_installed("PlinkMatrix")
     data(qtlFineMappingExample)
@@ -1126,7 +1132,7 @@ test_that("updateObject keeps a reference it cannot read again, then retries", {
     moved <- str_c(stem, c(".bed", ".bim", ".fam"))
     file.copy(files, moved)
     saved <- .savedHandlePanel(
-        readGenotypes(stem, format = "plink1"),
+        .openPanel(stem, format = "plink1"),
         stem,
         "plink1"
     )
@@ -1136,11 +1142,21 @@ test_that("updateObject keeps a reference it cannot read again, then retries", {
     # as saved, and the warning says why.
     expect_warning(up <- updateObject(old), "kept as saved")
     expect_identical(ldReference(up), list(ld1 = saved))
-    # With the files back, updating again finishes the job.
+    # A bare handle, which an LD reference was before it was a panel, is kept
+    # as the panel over it, recording the files it reads.
+    handle <- .ldRefHandle(saved)
+    expect_warning(
+        upHandle <- updateObject(
+            .savedWithLdSketch(qtlFineMappingExample, handle)
+        ),
+        "kept as saved"
+    )
+    expect_identical(ldReference(upHandle), list(ld1 = .asLdRef(handle)))
+    # With the files back, updating again finishes the job, for either.
     file.copy(files, moved)
-    again <- updateObject(up)
-    expect_s4_class(.panelSeed(ldReference(again)[[1L]]), "GenotypeDosageSeed")
+    walk(list(up, upHandle), .expectRereadFromDosageSeed)
 })
+
 
 test_that("updateObject leaves a current collection as it is", {
     data(qtlSumStatsExample)

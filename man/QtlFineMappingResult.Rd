@@ -75,7 +75,7 @@ reported on the scale of the \code{X} the fit was given. The argument
 exists for a collection assembled by hand, where only the caller knows.}
 
 \item{ldReference}{The LD reference RSS-derived fits were computed
-against -- a genotype panel (see \code{\link{readGenotypes}}), a
+against -- a genotype panel (see \code{\link{GenotypeFile}}), a
 \code{GenotypeMixture} or an \code{LdMatrix} -- used for every row, or
 a list with one per row; \code{NULL} for individual-level fits. Each
 distinct reference is stored once.}
