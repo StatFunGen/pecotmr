@@ -1155,6 +1155,30 @@ assembleCtwasInputs <- function(
     .ctwasPreparedGenes(twChosen, ctx)
 }
 
+# Drop the genes whose z-score is not finite. A weight vector that is all zero
+# (e.g. a lasso fit that kept no variant) gives w'z / sqrt(w'Rw) = 0/0 = NaN,
+# and ctwas stops on any missing z_gene ("z_gene contains missing values!").
+# Such a gene carries no signal, so it is removed from both z_gene and the
+# weights, with a message naming it.
+# @noRd
+.ctwasDropNonFiniteZGenes <- function(zGene, weightsList) {
+    if (is.null(zGene) || nrow(zGene) == 0L) {
+        return(list(zGene = zGene, weightsList = weightsList))
+    }
+    bad <- zGene$id[!is.finite(zGene$z)]
+    if (length(bad) == 0L) {
+        return(list(zGene = zGene, weightsList = weightsList))
+    }
+    inform(glue(
+        "cTWAS: dropped {length(bad)} gene(s) with a non-finite z-score ",
+        "(all-zero weights): {paste(head(bad, 5), collapse = ', ')}"
+    ))
+    list(
+        zGene = zGene[!zGene$id %in% bad, , drop = FALSE],
+        weightsList = weightsList[setdiff(names(weightsList), bad)]
+    )
+}
+
 # Concatenate the per-region pieces into the ctwas-shape input list.
 # @noRd
 .ctwasAssembleResult <- function(
@@ -1178,10 +1202,12 @@ assembleCtwasInputs <- function(
         SNP_file = unname(fp$ldFileByRegion),
         stringsAsFactors = FALSE
     )
+    zGene <- .ctwasZGeneFor(weightsList, zSnp, supplied)
+    kept <- .ctwasDropNonFiniteZGenes(zGene, weightsList)
     list(
         z_snp = zSnp,
-        z_gene = .ctwasZGeneFor(weightsList, zSnp, supplied),
-        weights = weightsList,
+        z_gene = kept$zGene,
+        weights = kept$weightsList,
         region_info = regionInfo,
         snp_map = fp$snpMap,
         LD_map = ldMap,
