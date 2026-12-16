@@ -3311,14 +3311,25 @@ test_that("a panel held in memory serves as an LD reference", {
     # it as it reads the same genotypes from disk.
     skip_if_not_installed("PlinkMatrix")
     disk <- .openPanel(test_path("test_data", "test_variants.bed"))[1:20, ]
+    dosage <- as.matrix(SummarizedExperiment::assay(disk, "dosage"))
     mem <- SummarizedExperiment::SummarizedExperiment(
-        assays = list(
-            dosage = as.matrix(SummarizedExperiment::assay(disk, "dosage"))
-        ),
+        assays = list(dosage = dosage),
         rowRanges = SummarizedExperiment::rowRanges(disk)
     )
     expect_null(pecotmr:::.ldRefHandle(mem))
     expect_null(pecotmr:::.ldRefSource(mem))
+    # Nor does one whose dosages are bound from arrays held in memory: only
+    # files' seeds bound by rows are a per-chromosome set.
+    bound <- SummarizedExperiment::SummarizedExperiment(
+        assays = list(
+            dosage = BiocGenerics::rbind(
+                DelayedArray::DelayedArray(dosage[1:10, ]),
+                DelayedArray::DelayedArray(dosage[11:20, ])
+            )
+        ),
+        rowRanges = SummarizedExperiment::rowRanges(disk)
+    )
+    expect_null(pecotmr:::.ldRefSource(bound))
     expect_match(pecotmr:::.ldRefLabel(mem), "held in memory")
     expect_equal(computeLd(mem), computeLd(disk))
     expect_equal(

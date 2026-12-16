@@ -730,13 +730,12 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
         return(NULL)
     }
     seeds <- methods::slot(node, "seeds")
-    blocks <- rep(seq_along(seeds), map_int(seeds, nrow))
     stacked <- methods::slot(node, "along") == 1L &&
-        all(map_lgl(seeds, methods::is, "GenotypeDosageSeed")) &&
-        length(blocks) == nrow(panel)
+        all(map_lgl(seeds, methods::is, "GenotypeDosageSeed"))
     if (!stacked) {
         return(NULL)
     }
+    blocks <- rep(seq_along(seeds), map_int(seeds, nrow))
     records <- map(seeds, .gdSeedSourceRecord)
     files <- distinct(tibble(
         chrom = .ldRefChrom(panel),
@@ -759,8 +758,11 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
 # @noRd
 .withPanelRecords <- function(panel) {
     md <- S4Vectors::metadata(panel)
+    if (!is.null(md$genotypeSource)) {
+        return(panel)
+    }
     source <- .seedSourceRecord(panel)
-    if (!is.null(md$genotypeSource) || is.null(source)) {
+    if (is.null(source)) {
         return(panel)
     }
     .withSourceProjection(S4Vectors::`metadata<-`(

@@ -2857,11 +2857,19 @@ loadGenotypeRegion <- function(
 # The panel of a per-chromosome VCF, GDS or PLINK1 set: the shards' panels
 # stacked -- DelayedArray binds their assays, so nothing is read -- recording
 # each chromosome's file as a sharded GenotypeHandle does. Every shard must
-# hold the same samples, in the same order.
+# hold the same samples, in the same order. The assays are bound as their
+# seeds hold them, named by sample only: the variants' names are the
+# rowRanges', so the set keeps no copy of them, and each file's rows stay a
+# block of its own seed (.stackSourceRecord()).
 # @noRd
 .stackDosagePanels <- function(panels, format, metaPath, paths) {
     .stackCheckSamples(panels, paths)
-    dosages <- unname(map(panels, .seDosage))
+    dosages <- unname(map(
+        panels,
+        SummarizedExperiment::assay,
+        i = "dosage",
+        withDimnames = FALSE
+    ))
     SummarizedExperiment::SummarizedExperiment(
         assays = list(
             dosage = exec(BiocGenerics::rbind, !!!dosages)

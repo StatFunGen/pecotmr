@@ -6,6 +6,11 @@
     system.file("extdata", "ld_reference", "chr22", package = "pecotmr"),
     "protocol_example.LD.chr22"
 )
+# A per-chromosome PLINK1 set, given as a named vector.
+.gfChromSet <- c(
+    "21" = test_path("test_data", "test_variants.bed"),
+    "22" = test_path("test_data", "test_variants_chr22.bed")
+)
 
 # The panel a user builds from a GenotypeFile's parts, with no metadata and
 # no covariates. (colData is left out, not NULL: SummarizedExperiment()
@@ -14,6 +19,15 @@
     SummarizedExperiment::SummarizedExperiment(
         assays = list(dosage = DelayedArray::DelayedArray(gf)),
         rowRanges = SummarizedExperiment::rowRanges(gf)
+    )
+}
+
+# The panel built from `gf`'s parts finds the record of `gf`'s source on its
+# dosage seed.
+.gfExpectSeedRecord <- function(gf) {
+    expect_identical(
+        pecotmr:::.ldRefSource(.gfHandBuilt(gf)),
+        pecotmr:::.gfSourceRecord(gf)
     )
 }
 
@@ -80,12 +94,7 @@ test_that("a GenotypeFile shows its source, size and projection", {
     )
     sketch <- GenotypeFile(plink2Prefix = .gfSketchStem)
     expect_output(show(sketch), "a stochastic LD sketch of 60 real samples")
-    set <- GenotypeFile(
-        genoMeta = c(
-            "21" = test_path("test_data", "test_variants.bed"),
-            "22" = test_path("test_data", "test_variants_chr22.bed")
-        )
-    )
+    set <- GenotypeFile(genoMeta = .gfChromSet)
     expect_output(show(set), "one file per chromosome: 2")
 })
 
@@ -109,6 +118,29 @@ test_that("a panel built from a GenotypeFile's parts is a whole panel", {
     expect_identical(
         S4Vectors::metadata(ref)$genotypeSource,
         pecotmr:::.gfSourceRecord(sketch)
+    )
+})
+
+test_that("a panel built from any backend's parts names its files", {
+    skip_if_not_installed("PlinkMatrix")
+    skip_if_not_installed("VariantAnnotation")
+    skip_if_not_installed("GDSArray")
+    # A VCF's or a GDS file's seed names its file as a PLINK1 stem's does. A
+    # per-chromosome set's dosages are its files' seeds bound in turn, named
+    # by sample only as one file's are, so each file's block of rows names
+    # that file and its chromosomes.
+    set <- GenotypeFile(genoMeta = .gfChromSet)
+    expect_identical(
+        dimnames(DelayedArray::DelayedArray(set)),
+        list(NULL, colnames(set))
+    )
+    walk(
+        list(
+            GenotypeFile(test_path("test_data", "test_variants.vcf.gz")),
+            GenotypeFile(test_path("test_data", "test_variants.gds")),
+            set
+        ),
+        .gfExpectSeedRecord
     )
 })
 
