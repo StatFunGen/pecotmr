@@ -6031,3 +6031,27 @@ test_that("ctwasPipeline warns once, under its own name", {
     expect_length(msgs, 1L)
     expect_match(msgs, "ctwasPipeline\\(\\): 1 row")
 })
+
+test_that(".ctwasDropNonFiniteZGenes drops genes with a non-finite z and their weights", {
+    zGene <- data.frame(
+        id = c("g1|ctx", "g2|ctx", "g3|ctx"),
+        z = c(1.5, NaN, -2),
+        stringsAsFactors = FALSE
+    )
+    weightsList <- list("g1|ctx" = 1, "g2|ctx" = 2, "g3|ctx" = 3)
+    expect_message(
+        kept <- pecotmr:::.ctwasDropNonFiniteZGenes(zGene, weightsList),
+        "dropped 1 gene\\(s\\) with a non-finite z-score"
+    )
+    expect_equal(kept$zGene$id, c("g1|ctx", "g3|ctx"))
+    expect_equal(names(kept$weightsList), c("g1|ctx", "g3|ctx"))
+})
+
+test_that(".ctwasDropNonFiniteZGenes leaves finite or empty input unchanged", {
+    zGene <- data.frame(id = "g1|ctx", z = 0.3, stringsAsFactors = FALSE)
+    weightsList <- list("g1|ctx" = 1)
+    expect_silent(kept <- pecotmr:::.ctwasDropNonFiniteZGenes(zGene, weightsList))
+    expect_identical(kept$zGene, zGene)
+    expect_identical(kept$weightsList, weightsList)
+    expect_null(pecotmr:::.ctwasDropNonFiniteZGenes(NULL, weightsList)$zGene)
+})
