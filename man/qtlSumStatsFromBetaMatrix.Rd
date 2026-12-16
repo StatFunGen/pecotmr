@@ -28,7 +28,7 @@ conditions.}
 
 \item{studyName}{Study identifier (recycled across conditions).}
 
-\item{ldReference}{A genotype panel (see \code{\link{readGenotypes}})
+\item{ldReference}{A genotype panel (see \code{\link{GenotypeFile}})
 embedded in the collection, or \code{NULL} (default) -- mash operates
 across
 conditions per variant and needs no LD reference.}
@@ -61,7 +61,7 @@ Assemble a per-condition \code{\link{QtlSumStats}} from an
 }
 \examples{
 if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-    panel <- readGenotypes(
+    ref <- GenotypeFile(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )
     bhat <- matrix(
@@ -78,7 +78,7 @@ if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
         bhat = bhat,
         shat = shat,
         studyName = "s1",
-        ldReference = panel,
+        ldReference = ref,
         context = colnames(bhat),
         trait = "g1",
         genome = "hg38",

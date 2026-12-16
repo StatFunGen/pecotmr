@@ -37,7 +37,7 @@ A named list of LD references; for an \code{LdStatistic}, a
 }
 \description{
 Return the LD references of this object, each a genotype
-  panel (see \code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}}
+  panel (see \code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}}
   or an \code{\link{LdMatrix}}.
 
   The collections whose rows can sit on different references --

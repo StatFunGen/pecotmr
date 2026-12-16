@@ -23,7 +23,7 @@ sizes), \code{variantNames}, and the marginal effects as \code{z}, or as
 
 \item{ldReference}{The LD reference the statistics' variants are matched
 to by \code{stat$variantNames}: a genotype panel (see
-\code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+\code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 \code{\link{LdMatrix}}. \code{mr.ash.rss} takes an LD matrix, which is
 formed from the reference over these variants.}
 

@@ -8,7 +8,7 @@ GenotypeMixture(panels, mixtureWeights)
 }
 \arguments{
 \item{panels}{A named list of at least two genotype panels (see
-\code{\link{readGenotypes}}). The names are the cohorts: they name the
+\code{\link{GenotypeFile}}). The names are the cohorts: they name the
 mixture's experiments and prefix its samples.}
 
 \item{mixtureWeights}{One non-negative weight per panel, summing to 1;
@@ -28,9 +28,12 @@ Combine genotype panels into one LD reference whose LD is
   variant some panel lacks is left out, with a message.
 }
 \examples{
-panel <- readGenotypes(plink2Prefix = file.path(system.file("extdata",
+gf <- GenotypeFile(plink2Prefix = file.path(system.file("extdata",
   "ld_reference", "chr22", package = "pecotmr"),
   "protocol_example.LD.chr22"))
+panel <- SummarizedExperiment::SummarizedExperiment(
+  assays = list(dosage = DelayedArray::DelayedArray(gf)),
+  rowRanges = SummarizedExperiment::rowRanges(gf))
 half <- seq_len(ncol(panel) / 2)
 mix <- GenotypeMixture(list(EUR = panel[, half], AFR = panel[, -half]),
   mixtureWeights = c(EUR = 0.7, AFR = 0.3))

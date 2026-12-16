@@ -33,7 +33,7 @@ study (or per block of an already-split study).}
 \code{"hg19"}, \code{"hg38"}). One build per collection.}
 
 \item{ldReference}{The LD reference: a genotype panel (see
-\code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+\code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 \code{\link{LdMatrix}}, used for every study, or a list with one per
 study when they sit on different references. Each distinct reference is
 stored once, and the \code{ldReference} column names each row's.}
@@ -117,7 +117,7 @@ minimum \code{SNP}, \code{A1}, \code{A2}, \code{Z}, \code{N}; optionally
 }
 \examples{
 if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-    panel <- readGenotypes(
+    ref <- GenotypeFile(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )
     gr <- GenomicRanges::GRanges(
@@ -135,7 +135,7 @@ if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
         studyName = "t1",
         entry = list(gr),
         genome = "hg38",
-        ldReference = panel
+        ldReference = ref
     )
 }
 }

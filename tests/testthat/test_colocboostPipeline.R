@@ -60,7 +60,7 @@ test_that("colocboostPipeline raises a failed genotype read", {
         str_c(source, c(".pgen", ".pvar", ".psam")),
         str_c(stem, c(".pgen", ".pvar", ".psam"))
     )
-    qd <- .fitSamplesDataset(readGenotypes(plink2Prefix = stem))
+    qd <- .fitSamplesDataset(.openPanel(plink2Prefix = stem))
     file.remove(str_c(stem, ".pgen"))
     messages <- character(0)
     warnings <- character(0)
@@ -230,8 +230,7 @@ context("colocboostPipeline (S4 dispatch)")
     QtlDataset(
         studyName = "study1",
         genotypes = gh,
-        phenotypes = phen,
-        genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+        phenotypes = phen
     )
 }
 

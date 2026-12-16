@@ -27,7 +27,7 @@ z / sqrt(z^2 + n - 2), for each variant's own sample size.}
 
 \item{ldReference}{The LD reference the statistics' variants are matched
 to by \code{stat$variantNames}: a genotype panel (see
-\code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+\code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 \code{\link{LdMatrix}}.}
 
 \item{h2Estimate, h2EstimateParam}{The starting heritability:

@@ -22,7 +22,7 @@ Return the cached SNP metadata data.frame (columns: SNP, CHR,
 \details{
 The genotype handle is the seed layer behind a panel and
   is not part of the public interface; obtain a panel from
-  \code{readGenotypes()} and ask it directly. This table is the READ-PATH
+  \code{GenotypeFile()} and ask it directly. This table is the READ-PATH
   view: unlike the panel's \code{rowRanges()} it carries \code{fileIdx},
   the on-disk variant position that keeps reads correct after a handle has
   been row-subset. Callers that only need chrom/pos/alleles should use

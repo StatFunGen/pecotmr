@@ -120,7 +120,7 @@ gwas <- GwasSumStats(
     studyName = "trait1",
     entry = list(gr),
     genome = unique(unname(GenomeInfoDb::genome(ldScoreExample))),
-    ldReference = readGenotypes(
+    ldReference = GenotypeFile(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )
 )
@@ -275,15 +275,16 @@ heritability and the genetic covariance on the liability scale too
 
 The bundled references were built with `buildLdEigen()` / `buildLdScore()`,
 which turn an LD reference into the statistic each estimator needs. The
-reference comes **per LD block**: a genotype panel together with the blocks
-to cut it into, or one `LdMatrix` per block. One block has no jackknife.
+reference comes **per LD block**: a genotype file or panel together with the
+blocks to cut it into, or one `LdMatrix` per block. One block has no
+jackknife.
 
 ```{r build-ref, eval=FALSE}
-panel <- readGenotypes(plink2Prefix = "/path/to/reference.chr22")
+reference <- GenotypeFile(plink2Prefix = "/path/to/reference.chr22")
 blocks <- "/path/to/ld_blocks.bed" # a BED file, or a GRanges
 
-ldEigen <- buildLdEigen(panel, ldBlocks = blocks, genome = "hg38")
-ldScore <- buildLdScore(panel, ldBlocks = blocks, genome = "hg38")
+ldEigen <- buildLdEigen(reference, ldBlocks = blocks, genome = "hg38")
+ldScore <- buildLdScore(reference, ldBlocks = blocks, genome = "hg38")
 
 # Or from LD matrices you built, one LdMatrix per block:
 ldScore <- buildLdScore(list(ldBlock1, ldBlock2, ldBlock3), genome = "hg38")
@@ -338,7 +339,7 @@ gwasStrat <- GwasSumStats(
     studyName = "trait1",
     entry = list(gr),
     genome = unique(unname(GenomeInfoDb::genome(ldScoreExample))),
-    ldReference = readGenotypes(
+    ldReference = GenotypeFile(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )
 )

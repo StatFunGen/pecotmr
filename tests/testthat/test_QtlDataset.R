@@ -92,9 +92,8 @@ test_data_dir <- test_path("test_data")
     }
     QtlDataset(
         studyName = "study1",
-        genotypes = gh,
-        phenotypes = pheno,
-        genotypeCovariates = geno_cov
+        genotypes = .withGenotypeCovariates(gh, geno_cov),
+        phenotypes = pheno
     )
 }
 
@@ -254,8 +253,7 @@ test_that(".qtlResolveVariantRegion: traits across chromosomes error", {
     qd <- QtlDataset(
         studyName = "s1",
         genotypes = gh,
-        phenotypes = list(brain = se1, liver = se2),
-        genotypeCovariates = matrix(0, nrow = 12, ncol = 0)
+        phenotypes = list(brain = se1, liver = se2)
     )
     # Combining single-row GRanges from chr1 and chr2 emits a Bioconductor
     # warning about disjoint seqlevels — that's exactly the cross-chromosome
@@ -977,8 +975,7 @@ test_that("windows and traits on several chromosomes combine in silence", {
         phenotypes = list(
             brain = onChromosomes(c("a", "b"), c("chr1", "chr2")),
             liver = onChromosomes(c("a", "c"), c("chr1", "chr3"))
-        ),
-        genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+        )
     )
     expect_no_warning(span <- pecotmr:::.qtlTraitRegion(qd, "a", 100L))
     expect_equal(as.character(span), "chr1:900-1599")
@@ -1448,9 +1445,8 @@ context("QtlDataset residualization methods")
     }
     QtlDataset(
         studyName = "study1",
-        genotypes = gh,
-        phenotypes = pheno,
-        genotypeCovariates = geno_cov
+        genotypes = .withGenotypeCovariates(gh, geno_cov),
+        phenotypes = pheno
     )
 }
 
@@ -1852,14 +1848,16 @@ test_that("residualizedPhenotypes: scaleResiduals = FALSE skips rescaling", {
     SummarizedExperiment::colData(liver) <- .qr_scopeCovariate("liverPc", 10L)
     QtlDataset(
         studyName = "study1",
-        genotypes = .qr_makeHandle(),
-        phenotypes = list(brain = brain, liver = liver),
-        genotypeCovariates = matrix(
-            rnorm(24),
-            12L,
-            2L,
-            dimnames = list(paste0("s", 1:12), c("pc1", "pc2"))
-        )
+        genotypes = .withGenotypeCovariates(
+            .qr_makeHandle(),
+            matrix(
+                rnorm(24),
+                12L,
+                2L,
+                dimnames = list(paste0("s", 1:12), c("pc1", "pc2"))
+            )
+        ),
+        phenotypes = list(brain = brain, liver = liver)
     )
 }
 
@@ -1886,14 +1884,16 @@ test_that("residualizedPhenotypes: scaleResiduals = FALSE skips rescaling", {
     SummarizedExperiment::colData(liver) <- .qr_sharedCovariates(age, 10L)
     QtlDataset(
         studyName = "study1",
-        genotypes = .qr_makeHandle(),
-        phenotypes = list(brain = brain, liver = liver),
-        genotypeCovariates = matrix(
-            rnorm(24),
-            12L,
-            2L,
-            dimnames = list(paste0("s", 1:12), c("pc1", "pc2"))
-        )
+        genotypes = .withGenotypeCovariates(
+            .qr_makeHandle(),
+            matrix(
+                rnorm(24),
+                12L,
+                2L,
+                dimnames = list(paste0("s", 1:12), c("pc1", "pc2"))
+            )
+        ),
+        phenotypes = list(brain = brain, liver = liver)
     )
 }
 
@@ -2153,8 +2153,7 @@ test_that("naAction = 'drop' drops samples with an NA in a selected trait", {
     qd <- QtlDataset(
         studyName = "study1",
         genotypes = gh,
-        phenotypes = list(brain = se),
-        genotypeCovariates = matrix(numeric(0), 0L, 0L)
+        phenotypes = list(brain = se)
     )
     out <- pecotmr:::.qtlMolecularTraits(
         qd,
@@ -2172,8 +2171,7 @@ test_that("naAction = 'impute' mean-imputes NAs per trait", {
     qd <- QtlDataset(
         studyName = "study1",
         genotypes = gh,
-        phenotypes = list(brain = se),
-        genotypeCovariates = matrix(numeric(0), 0L, 0L)
+        phenotypes = list(brain = se)
     )
     out <- pecotmr:::.qtlMolecularTraits(
         qd,
@@ -2197,8 +2195,7 @@ test_that("residualizing under naAction = 'impute' yields NA-free residuals", {
     qd <- QtlDataset(
         studyName = "study1",
         genotypes = gh,
-        phenotypes = list(brain = se),
-        genotypeCovariates = matrix(numeric(0), 0L, 0L)
+        phenotypes = list(brain = se)
     )
     Y <- pecotmr:::.qtlResidualizedPhenotypes(
         qd,
@@ -2253,8 +2250,7 @@ test_that("outlierAction = 'drop' drops a clear multivariate outlier", {
     qd <- QtlDataset(
         studyName = "study1",
         genotypes = gh,
-        phenotypes = list(brain = se),
-        genotypeCovariates = matrix(numeric(0), 0L, 0L)
+        phenotypes = list(brain = se)
     )
     out <- pecotmr:::.qtlMolecularTraits(
         qd,
@@ -2272,8 +2268,7 @@ test_that("the accessors apply no phenotype QC: an outlier stays", {
     qd <- QtlDataset(
         studyName = "study1",
         genotypes = gh,
-        phenotypes = list(brain = se),
-        genotypeCovariates = matrix(numeric(0), 0L, 0L)
+        phenotypes = list(brain = se)
     )
     out <- molecularTraits(qd, context = "brain")[["brain"]]
     expect_equal(ncol(out), 30L)
@@ -2295,8 +2290,7 @@ test_that("outlierAction = 'drop' drops residualized outliers", {
     qd <- QtlDataset(
         studyName = "study1",
         genotypes = gh,
-        phenotypes = list(brain = se),
-        genotypeCovariates = matrix(numeric(0), 0L, 0L)
+        phenotypes = list(brain = se)
     )
     Y <- pecotmr:::.qtlResidualizedPhenotypes(
         qd,
@@ -2378,8 +2372,7 @@ test_that("QtlDataset: builds and validates with a single-context SE", {
     qd <- QtlDataset(
         studyName = "study1",
         genotypes = .sc_makeGenotypeHandle(),
-        phenotypes = list(brain = se),
-        genotypeCovariates = matrix(0, nrow = 10, ncol = 0)
+        phenotypes = list(brain = se)
     )
     expect_s4_class(qd, "QtlDataset")
     expect_equal(studyName(qd), "study1")
@@ -2478,6 +2471,56 @@ test_that("QtlDataset: rejects shared traits with inconsistent rowRanges", {
     )
 })
 
+test_that("QtlDataset validity compares each later sighting with the first", {
+    # brain holds each trait's first sighting. liver moves ENSG2 and agrees
+    # on ENSG1; spleen agrees on ENSG2, moves ENSG1 and adds ENSG3. A
+    # context without rownames, or without ranges, positions nothing.
+    unnamed <- SummarizedExperiment::SummarizedExperiment(
+        assays = list(
+            expression = matrix(
+                0,
+                2L,
+                10L,
+                dimnames = list(NULL, paste0("s", 1:10))
+            )
+        ),
+        rowRanges = GenomicRanges::GRanges(
+            "chr1",
+            IRanges::IRanges(c(1L, 9L), width = 5L)
+        )
+    )
+    unranged <- SummarizedExperiment::SummarizedExperiment(
+        assays = list(
+            expression = matrix(
+                0,
+                2L,
+                10L,
+                dimnames = list(c("ENSG1", "ENSG2"), paste0("s", 1:10))
+            )
+        )
+    )
+    mae <- MultiAssayExperiment::MultiAssayExperiment(
+        experiments = list(
+            brain = .sc_makeSe(c("ENSG1", "ENSG2")),
+            liver = .sc_makeSe(c("ENSG2", "ENSG1"), starts = c(2500L, 1000L)),
+            spleen = .sc_makeSe(
+                c("ENSG3", "ENSG2", "ENSG1"),
+                starts = c(3000L, 2000L, 1200L)
+            ),
+            unnamed = unnamed,
+            unranged = unranged
+        )
+    )
+    expected <- glue(
+        "trait '{c('ENSG2', 'ENSG1')}' has inconsistent rowRanges across ",
+        "contexts"
+    )
+    expect_identical(
+        pecotmr:::.qtlValidateTraitPositions(mae),
+        as.character(expected)
+    )
+})
+
 
 test_that("QtlDataset tolerates seqnames differing only by chr prefix", {
     se1 <- .sc_makeSe(traits = c("ENSG1")) # ENSG1 at chr1:1000-1499
@@ -2540,7 +2583,7 @@ test_that("updateObject renames study and reads saved genotypes again", {
     # through a GenotypeHandle (helper-savedObjects.R).
     saved <- .savedHandlePanel(current, .ldRefSource(current)$path, "plink1")
     old <- .savedUnder(
-        .qtlWithGenotypeHandle(qtlDatasetExample, saved),
+        .qtlWithGenotypePanel(qtlDatasetExample, saved),
         c(study = "studyName")
     )
     up <- updateObject(old)
@@ -2560,7 +2603,7 @@ test_that("updateObject drops the copies of labels saved genotypes kept", {
     current <- .qtlGenotypeSe(qtlDatasetExample)
     saved <- .savedLabelledPanel(current)
     expect_false(is.null(SummarizedExperiment::rowData(saved)$SNP))
-    old <- .qtlWithGenotypeHandle(qtlDatasetExample, saved)
+    old <- .qtlWithGenotypePanel(qtlDatasetExample, saved)
     geno <- .qtlGenotypeSe(updateObject(old))
     expect_identical(
         SummarizedExperiment::rowRanges(geno),
@@ -2578,7 +2621,7 @@ test_that("updateObject refuses a QtlDataset whose genotypes cannot be read", {
         file.path(tempdir(), "nowhere"),
         "plink1"
     )
-    old <- .qtlWithGenotypeHandle(qtlDatasetExample, gone)
+    old <- .qtlWithGenotypePanel(qtlDatasetExample, gone)
     cnd <- tryCatch(updateObject(old), error = identity)
     expect_s3_class(cnd, "pecotmrUnreadablePanel")
 })
@@ -3045,17 +3088,17 @@ test_that("QtlDataset rejects a context that does not name its samples", {
         QtlDataset(
             studyName = "s1",
             genotypes = .qr_makeHandle(n_samples = 6L),
-            phenotypes = list(brain = se),
-            genotypeCovariates = matrix(numeric(0), 0L, 0L)
+            phenotypes = list(brain = se)
         ),
         "has no column names"
     )
 })
 
 test_that(".qtlBuildResidualizationDesign: disjoint blocks error", {
-    # Phenotype colData covers s1..s6; genotype covariates cover s7..s12, so
-    # no sample carries both and residualizing would be a no-op in disguise.
-    gh <- .qr_makeHandle(n_samples = 6L)
+    # The genotype file holds s1..s12. Phenotype colData covers s1..s6;
+    # genotype covariates cover s7..s12, so no sample carries both and
+    # residualizing would be a no-op in disguise.
+    gh <- .qr_makeHandle(n_samples = 12L)
     se <- .qr_makeSe(n_samples = 6L)
     gc <- matrix(
         rnorm(6),
@@ -3065,9 +3108,8 @@ test_that(".qtlBuildResidualizationDesign: disjoint blocks error", {
     )
     qd <- QtlDataset(
         studyName = "s1",
-        genotypes = gh,
-        phenotypes = list(brain = se),
-        genotypeCovariates = gc
+        genotypes = .withGenotypeCovariates(gh, gc),
+        phenotypes = list(brain = se)
     )
     expect_error(
         pecotmr:::.qtlBuildResidualizationDesign(
@@ -3086,39 +3128,54 @@ test_that(".qtlBuildResidualizationDesign: disjoint blocks error", {
 # residualized{Genotypes,Phenotypes}: disjoint sample-set errors
 # ===========================================================================
 
-test_that("residualizedGenotypes errors when no sample has both inputs", {
+# A dataset whose genotype file holds s1..s24, of which both contexts
+# observe s1..s12 and the genotype covariates name s13..s24: every covariate
+# row names a sample of the file, but no phenotyped sample has covariates.
+.qr_makeDisjointDataset <- function() {
     gc <- matrix(
         rnorm(12 * 2),
         nrow = 12,
         ncol = 2,
-        dimnames = list(paste0("z", 1:12), c("pc1", "pc2"))
+        dimnames = list(paste0("s", 13:24), c("pc1", "pc2"))
     )
-    qd <- .qr_makeDataset(contexts = "brain", geno_cov = gc)
+    QtlDataset(
+        studyName = "study1",
+        genotypes = .withGenotypeCovariates(
+            .qr_makeHandle(n_samples = 24L),
+            gc
+        ),
+        phenotypes = list(
+            brain = .qr_makeSe(n_samples = 12L),
+            liver = .qr_makeSe(n_samples = 12L)
+        )
+    )
+}
+
+test_that("residualizedGenotypes errors when no sample has both inputs", {
+    # Genotypes for several contexts are read on the samples they all have,
+    # s1..s12 here, and none of those has covariates. (One context's
+    # genotypes are read on every sample of the file, so they always share
+    # some with covariates that must name the file's samples.)
+    qd <- .qr_makeDisjointDataset()
     local_mocked_bindings(
-        .handleDosage = .qr_mockExtractor(),
+        .handleDosage = .qr_mockExtractor(n_samples = 24L),
         .package = "pecotmr"
     )
     expect_error(
         residualizedGenotypes(
             qd,
-            context = "brain",
+            context = c("brain", "liver"),
             residualizationParam = ResidualizationParam(
                 residualizePhenotype = FALSE,
                 genotypeCovariates = c("pc1", "pc2")
             )
         ),
-        "No samples in common"
+        "No samples in common between the genotype matrix"
     )
 })
 
 test_that("residualizedPhenotypes errors when no sample has both inputs", {
-    gc <- matrix(
-        rnorm(12 * 2),
-        nrow = 12,
-        ncol = 2,
-        dimnames = list(paste0("z", 1:12), c("pc1", "pc2"))
-    )
-    qd <- .qr_makeDataset(contexts = "brain", geno_cov = gc)
+    qd <- .qr_makeDisjointDataset()
     expect_error(
         residualizedPhenotypes(
             qd,
@@ -3128,7 +3185,7 @@ test_that("residualizedPhenotypes errors when no sample has both inputs", {
                 genotypeCovariates = c("pc1", "pc2")
             )
         ),
-        "No samples in common"
+        "no samples shared between phenotype data"
     )
 })
 
@@ -3175,14 +3232,16 @@ test_that("genotypeHandle returns the handle, genotypes a dosage block", {
     liver <- liver[, 3:n_samples]
     QtlDataset(
         studyName = "study1",
-        genotypes = .qr_makeHandle(n_samples = n_samples),
-        phenotypes = list(brain = brain, liver = liver),
-        genotypeCovariates = matrix(
-            rnorm(n_samples * 2L),
-            nrow = n_samples,
-            ncol = 2L,
-            dimnames = list(ids, c("pc1", "pc2"))
-        )
+        genotypes = .withGenotypeCovariates(
+            .qr_makeHandle(n_samples = n_samples),
+            matrix(
+                rnorm(n_samples * 2L),
+                nrow = n_samples,
+                ncol = 2L,
+                dimnames = list(ids, c("pc1", "pc2"))
+            )
+        ),
+        phenotypes = list(brain = brain, liver = liver)
     )
 }
 
@@ -3329,16 +3388,20 @@ test_that("a context may not be called 'genotype'", {
     )
 })
 
-test_that("replacing the handle moves the assay's seed with it", {
-    # The handle lives in one place, the assay's seed, so replacing it moves
-    # the seed the dosages read through. A seed's handle keeps no variant
-    # table to build a panel from, so the replacement is a whole handle.
+test_that("replacing the genotype panel moves the assay's seed with it", {
+    # The handle lives in one place, the assay's seed, so replacing the
+    # genotype panel moves the seed the dosages read through. A seed's handle
+    # keeps no variant table to build a panel from, so the replacement is a
+    # panel over a whole handle.
     qd <- .qm_makeDataset()
     handle <- .qr_makeHandle()
     # A bundled resource that resolves: building the panel looks beside it
     # for a sketch's .afreq sidecar.
     handle@path <- "pecotmr://extdata/toy_ref"
-    out <- pecotmr:::.qtlWithGenotypeHandle(qd, handle)
+    out <- pecotmr:::.qtlWithGenotypePanel(
+        qd,
+        pecotmr:::.genotypeExperiment(handle)
+    )
     seedPath <- path(pecotmr:::.ghSeedHandle(
         DelayedArray::seed(SummarizedExperiment::assay(
             pecotmr:::.qtlGenotypeSe(out),
@@ -3412,7 +3475,7 @@ test_that("longForm leaves the dataset's assay delayed", {
 # Genotype panels as the constructor's public input
 # ===========================================================================
 
-test_that("QtlDataset accepts the panel readGenotypes returns", {
+test_that("QtlDataset accepts a panel built from a GenotypeFile", {
     # GenotypeHandle is internal, so a panel is the only genotype source a
     # user can now build -- the constructor has to take it.
     gh <- .qh_makeHandle()
@@ -3455,8 +3518,100 @@ test_that("QtlDataset still rejects a genotype source it cannot open", {
             genotypes = "not a panel",
             phenotypes = list(brain = .qh_makeSe())
         ),
-        "must be a genotype panel"
+        "must be a GenotypeFile or a genotype panel"
     )
+})
+
+test_that("QtlDataset takes a panel built from a GenotypeFile's parts", {
+    # The user's route: open the file, then build the panel with
+    # SummarizedExperiment(), the genotype covariates as its colData -- as a
+    # context's covariates are its experiment's.
+    skip_if_not_installed("PlinkMatrix")
+    gf <- GenotypeFile(
+        system.file("extdata", "toy_ref.bed", package = "pecotmr")
+    )
+    pcs <- S4Vectors::DataFrame(
+        PC1 = seq_len(ncol(gf)) / 10,
+        row.names = colnames(gf)
+    )
+    panel <- SummarizedExperiment::SummarizedExperiment(
+        assays = list(dosage = DelayedArray::DelayedArray(gf)),
+        rowRanges = SummarizedExperiment::rowRanges(gf),
+        colData = pcs
+    )
+    se <- .qh_makeSe(chr = "chr22", starts = c(14600000L, 14900000L))
+    colnames(se) <- head(colnames(gf), 12)
+    qd <- QtlDataset("study1", genotypes = panel, phenotypes = list(brain = se))
+    expect_equal(unname(genotypeCovariates(qd)[colnames(gf), "PC1"]), pcs$PC1)
+    # The panel's metadata was the caller's to give, so the record of its
+    # source is read off its seed.
+    expect_identical(
+        S4Vectors::metadata(pecotmr:::.qtlGenotypeSe(qd))$genotypeSource,
+        pecotmr:::.gfSourceRecord(gf)
+    )
+    # The GenotypeFile itself is the panel without covariates.
+    bare <- QtlDataset("study1", genotypes = gf, phenotypes = list(brain = se))
+    expect_equal(ncol(genotypeCovariates(bare)), 0L)
+    expect_identical(dim(bare), dim(qd))
+})
+
+test_that("QtlDataset refuses a panel whose samples were renamed", {
+    # The dosages read the file's samples in the file's order, so a panel
+    # whose colnames no longer name them would pair one sample's phenotypes
+    # with another's genotypes. colData<- renames rather than matches.
+    panel <- .genotypeExperiment(.qh_makeHandle())
+    reordered <- panel
+    SummarizedExperiment::colData(reordered) <- S4Vectors::DataFrame(
+        pc1 = rnorm(12),
+        row.names = rev(colnames(panel))
+    )
+    renamed <- panel
+    colnames(renamed) <- paste0("x", 1:12)
+    unnamed <- panel
+    colnames(unnamed) <- NULL
+    expected <- c(
+        "in another order than its genotype files hold them",
+        "by other ids than its genotype files hold",
+        "has no sample names"
+    )
+    walk2(
+        list(reordered, renamed, unnamed),
+        expected,
+        function(genotypes, msg) {
+            expect_error(
+                QtlDataset(
+                    "study1",
+                    genotypes = genotypes,
+                    phenotypes = list(brain = .qh_makeSe())
+                ),
+                msg
+            )
+        }
+    )
+})
+
+test_that("QtlDataset refuses a stochastic sketch however it is built", {
+    # A hand-built panel carries no metadata, so the sketch is recognised
+    # from its sidecar, as the panel a GenotypeFile opens is.
+    skip_if_not_installed("pgenlibr")
+    sketch <- GenotypeFile(test_path(
+        "test_data",
+        "test_harmonize_regions.pgen"
+    ))
+    panel <- SummarizedExperiment::SummarizedExperiment(
+        assays = list(dosage = DelayedArray::DelayedArray(sketch)),
+        rowRanges = SummarizedExperiment::rowRanges(sketch)
+    )
+    walk(list(sketch, panel), function(genotypes) {
+        expect_error(
+            QtlDataset(
+                "study1",
+                genotypes = genotypes,
+                phenotypes = list(brain = .qh_makeSe())
+            ),
+            "is a stochastic LD sketch"
+        )
+    })
 })
 
 
@@ -3592,10 +3747,6 @@ test_that("a non-robust fallback announces its own singular covariance", {
     expect_true(any(str_detect(msgs, "pseudo-inverse")))
 })
 
-test_that(".qtlConcat answers an empty list for no pieces", {
-    expect_identical(pecotmr:::.qtlConcat(list()), list())
-})
-
 test_that("CovMcdOptions refuses the data and the RNG seed", {
     expect_error(CovMcdOptions(x = matrix(0)), "the trait matrix")
     expect_error(CovMcdOptions(seed = 1), "pecotmr's own RNG handling")
@@ -3691,14 +3842,14 @@ test_that("all three are MethodParams and read like a list", {
 
 test_that("a stochastic LD sketch is refused as a study's genotypes", {
     skip_if_not_installed("pgenlibr")
-    sketch <- readGenotypes(
+    sketch <- .openPanel(
         test_path("test_data", "test_harmonize_regions.pgen")
     )
     expect_error(
         pecotmr:::.qtlCheckRealGenotypes(pecotmr:::.ldRefHandle(sketch)),
         "is a stochastic LD sketch"
     )
-    real <- readGenotypes(test_path("test_data", "test_variants.pgen"))
+    real <- .openPanel(test_path("test_data", "test_variants.pgen"))
     expect_null(pecotmr:::.qtlCheckRealGenotypes(pecotmr:::.ldRefHandle(real)))
 })
 

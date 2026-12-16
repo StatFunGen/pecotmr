@@ -1126,7 +1126,7 @@ test_that("updateObject keeps a reference it cannot read again, then retries", {
     moved <- str_c(stem, c(".bed", ".bim", ".fam"))
     file.copy(files, moved)
     saved <- .savedHandlePanel(
-        readGenotypes(stem, format = "plink1"),
+        .openPanel(stem, format = "plink1"),
         stem,
         "plink1"
     )

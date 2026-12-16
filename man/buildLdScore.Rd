@@ -18,7 +18,7 @@ buildLdScore(
 \item{ldReference}{The LD reference, block by block: a list of
   \code{\link{LdMatrix}} objects, one per LD block (a single
   \code{LdMatrix} is one block), or a genotype panel (see
-  \code{\link{readGenotypes}}) together with \code{ldBlocks}. Blocks are
+  \code{\link{GenotypeFile}}) together with \code{ldBlocks}. Blocks are
   kept in the order given, and that order defines the variant order of the
   result.
 
@@ -75,12 +75,12 @@ Compute per-variant LD scores from an LD reference, block by
   reference.
 }
 \examples{
-panel <- readGenotypes(plink2Prefix = file.path(system.file("extdata",
+ref <- GenotypeFile(plink2Prefix = file.path(system.file("extdata",
   "ld_reference", "chr22", package = "pecotmr"),
   "protocol_example.LD.chr22"))
 blocks <- GenomicRanges::GRanges("chr22",
   IRanges::IRanges(c(10000000, 15000001), c(15000000, 19000000)))
-ldScore <- buildLdScore(panel, ldBlocks = blocks, genome = "hg38")
+ldScore <- buildLdScore(ref, ldBlocks = blocks, genome = "hg38")
 ldScore
 head(S4Vectors::mcols(ldScore)$ldScores)
 }

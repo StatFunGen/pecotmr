@@ -591,11 +591,12 @@ reference:
 
   - title: "Genotype I/O"
     desc: >
-      Reading genotype panels and per-region genotype data. A panel is a
+      Opening genotype files and reading per-region genotype data. A
+      `GenotypeFile` holds the parts of a genotype panel -- a
       `RangedSummarizedExperiment` whose dosage assay reads from the file
-      lazily, so the Bioconductor accessors apply to it directly.
+      lazily -- so the panel is built with `SummarizedExperiment()`.
     contents:
-      - readGenotypes
+      - GenotypeFile
       - loadGenotypeRegion
       - readAfreq
       - refVariantInfo

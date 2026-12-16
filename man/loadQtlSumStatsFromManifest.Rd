@@ -40,7 +40,7 @@ position (\code{traitPos}).}
 
 \item{genome}{Genome build; reconciled with a \code{genome} column.}
 
-\item{ldReference}{A genotype panel (see \code{\link{readGenotypes}}) or
+\item{ldReference}{A genotype panel (see \code{\link{GenotypeFile}}) or
 spec, used for every row; where a row also names an
 \code{ldReferencePath} the two must agree. Omit it to give each row the
 reference its \code{ldReferencePath} names.}

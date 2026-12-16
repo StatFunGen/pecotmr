@@ -3222,7 +3222,7 @@ test_that("mvsusieRssWeights takes one LD reference per condition", {
             list(m$ldReference, "not-a-reference"),
             mvsusieRssFit = "precomputed_fit"
         ),
-        "ldReference must be a genotype panel"
+        "ldReference must be a GenotypeFile, a genotype panel"
     )
 })
 

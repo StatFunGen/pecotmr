@@ -17,7 +17,7 @@
 }
 \description{
 A \code{GenotypeMixture} uses several genotype panels (see
-  \code{\link{readGenotypes}}) as one LD reference whose LD is the
+  \code{\link{GenotypeFile}}) as one LD reference whose LD is the
   weighted average of theirs, \eqn{\sum_k w_k R_k}. That is the LD of
   summary statistics meta-analysed across cohorts, with each cohort's
   weight its share of the GWAS sample size.

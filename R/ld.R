@@ -230,7 +230,7 @@ regionalLdMeta <- function(
 }
 
 # Genotype source descriptor for the resolved path, or NULL when it is not a
-# genotype file or PLINK prefix, its format told as readGenotypes() tells it.
+# genotype file or PLINK prefix, its format told as GenotypeFile() tells it.
 # A PLINK source is described by its stem, which its readers take.
 .resolveLdGenotypeType <- function(resolved, path) {
     format <- .genotypePathFormat(resolved)
@@ -339,27 +339,43 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
 #                     about, and answers for its own samples.
 #   an LdMatrix       a correlation matrix the caller built, held in memory.
 
-# Normalise an LD-reference input to the shape the slot holds: a panel or an
-# LdMatrix as given, a bare GenotypeHandle wrapped into a panel -- so a sketch
-# and QtlDataset's genotype experiment end up being the same object with
-# different provenance rather than two spellings of one idea. A panel leaves
-# in pecotmr's spelling (UCSC chromosomes, upper-case alleles), as one built
-# outside pecotmr may not arrive in it.
+# Normalise an LD-reference input to the shape the slot holds: an LdMatrix or
+# a mixture as given, and a genotype panel -- one given, one a GenotypeFile
+# opens, or a bare GenotypeHandle's -- with the records a panel carries
+# (.genotypeExperiment()), so a sketch and QtlDataset's genotype experiment
+# end up being the same object with different provenance rather than two
+# spellings of one idea. A panel leaves in pecotmr's spelling (UCSC
+# chromosomes, upper-case alleles), as one built outside pecotmr may not
+# arrive in it.
 # @noRd
 .asLdRef <- function(x) {
     if (is.null(x) || .ldIsMatrixRef(x) || .ldIsMixtureRef(x)) {
         return(x)
     }
-    if (methods::is(x, "RangedSummarizedExperiment")) {
-        return(.canonExperiment(x))
-    }
-    if (methods::is(x, "GenotypeHandle")) {
+    if (!is.null(.openGenotypeSource(x))) {
         return(.canonExperiment(.genotypeExperiment(x)))
     }
     abort(glue(
-        "`ldReference` must be a genotype panel (see readGenotypes()), a ",
-        "GenotypeMixture or an LdMatrix (got {class(x)[[1L]]})."
+        "`ldReference` must be a GenotypeFile, a genotype panel built from ",
+        "one, a GenotypeMixture or an LdMatrix (got {class(x)[[1L]]})."
     ))
+}
+
+# `x` with a GenotypeFile opened as its panel (.asLdRef()), and anything else
+# as it is: what a function taking an LD reference directly does first, so a
+# GenotypeFile serves there as a panel does. A plain list, one reference per
+# condition as the multi-outcome RSS methods take, has each element opened.
+# A panel is not put in pecotmr's spelling again here, which would cost a
+# pass over its variants on every call.
+# @noRd
+.ldRefOpen <- function(x) {
+    if (methods::is(x, "GenotypeFile")) {
+        return(.asLdRef(x))
+    }
+    if (is.list(x) && !is.object(x)) {
+        return(map(x, .ldRefOpen))
+    }
+    x
 }
 
 # TRUE for an LD reference held as a matrix rather than as genotypes.
@@ -509,8 +525,10 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
 # LD-free when it held none). An object saved before the slot was renamed
 # holds that reference, a panel or NULL, as `ldSketch`; it is moved to
 # `ldReference` first. Every reference is brought up to date too
-# (.updateLdRefOrKeep()). A collection that keeps no LD references, such as
-# a CtwasResult, is returned as it is.
+# (.updateLdRefOrKeep()), and the rows are keyed to it as that leaves it,
+# not normalized again (.ldRefPerTuple()), so one kept as saved stays so. A
+# collection that keeps no LD references, such as a CtwasResult, is returned
+# as it is.
 # @noRd
 .updateRowLdRefs <- function(object) {
     object <- .renameSavedSlots(object, c(ldSketch = "ldReference"))
@@ -519,7 +537,12 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
     }
     old <- methods::slot(object, "ldReference")
     if (!is.list(old) || is.object(old)) {
-        return(.withRowLdRefs(object, .updateLdRefOrKeep(old)))
+        updated <- .updateLdRefOrKeep(old)
+        return(.withRowDict(
+            object,
+            .LD_REF_DICT,
+            rep(list(updated), length(object))
+        ))
     }
     methods::slot(object, "ldReference", check = FALSE) <- map(
         old,
@@ -542,9 +565,22 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
                 "An LD reference is kept as saved: LD cannot be read from it.",
                 parent = cnd
             )
-            .asLdRef(ref)
+            .keptLdRef(ref)
         }
     )
+}
+
+# `ref` kept as saved, as a collection stores it: a bare handle made a panel
+# (.asLdRef()), and a panel only put in pecotmr's spelling. A panel saved
+# before panels recorded where their genotypes come from is not given a
+# record, as .asLdRef() gives one to a panel built today
+# (.withPanelRecords()): without it, updating again reads the panel again.
+# @noRd
+.keptLdRef <- function(ref) {
+    if (methods::is(ref, "RangedSummarizedExperiment")) {
+        return(.canonExperiment(ref))
+    }
+    .asLdRef(ref)
 }
 
 # Row `i`'s LD reference, or NULL for an LD-free row.
@@ -613,12 +649,16 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
 
 # ---------- LD reference: where its genotypes come from ----------
 #
-# A panel records when it is built where its genotypes come from --
-# list(format, path, chromPaths) -- as metadata(panel)$genotypeSource. What
-# needs the file reads it there: a sketch's .afreq sidecar, a label, ctwas's
-# check that the payload exists, a per-chromosome manifest's shards. So a
-# panel need not read through a GenotypeHandle: a VCF, GDS or PLINK1 panel
-# reads through its own backend, and any RSE with a dosage assay can serve.
+# A panel records where its genotypes come from -- list(format, path,
+# chromPaths) -- as metadata(panel)$genotypeSource. What needs the file reads
+# it there: a sketch's .afreq sidecar, a label, ctwas's check that the
+# payload exists, a per-chromosome manifest's shards. The panels pecotmr
+# builds record it when they are built. One built with SummarizedExperiment()
+# from a GenotypeFile's parts carries the caller's metadata instead, and its
+# record is read off its dosage seed, which knows the file it reads: a
+# GhSeed through its handle, a GenotypeDosageSeed through its backend. So a
+# panel need not read through a GenotypeHandle, and any RSE with a dosage
+# assay can serve.
 
 # The record of a handle's genotype source.
 # @noRd
@@ -630,22 +670,103 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
     )
 }
 
-# An LD reference's genotype source: the record its panel carries -- or, for
-# a panel built before panels carried one and for a bare handle, its
-# handle's -- or NULL for a panel held in memory, an LdMatrix or a mixture.
+# An LD reference's genotype source: the record its panel carries, else the
+# one its dosage seed holds (.seedSourceRecord()) -- or, for a bare handle,
+# its own -- or NULL for a panel held in memory, an LdMatrix or a mixture.
 # @noRd
 .ldRefSource <- function(x) {
     if (is.null(x) || .ldIsMatrixRef(x) || .ldIsMixtureRef(x)) {
         return(NULL)
     }
-    if (methods::is(x, "RangedSummarizedExperiment")) {
-        recorded <- S4Vectors::metadata(x)$genotypeSource
-        if (!is.null(recorded)) {
-            return(recorded)
-        }
+    if (methods::is(x, "GenotypeHandle")) {
+        return(.genotypeSourceRecord(x))
     }
-    handle <- .ldRefHandle(x)
-    if (is.null(handle)) NULL else .genotypeSourceRecord(handle)
+    S4Vectors::metadata(x)$genotypeSource %||% .seedSourceRecord(x)
+}
+
+# The genotype source a panel's dosage seed reads: a GhSeed's handle's, a
+# GenotypeDosageSeed's file, or a per-chromosome set's files
+# (.stackSourceRecord()). NULL for a panel held in memory, or without a
+# dosage assay.
+# @noRd
+.seedSourceRecord <- function(panel) {
+    if (!.hasDosageAssay(panel)) {
+        return(NULL)
+    }
+    seed <- .panelSeed(panel)
+    if (methods::is(seed, "GhSeed")) {
+        return(.genotypeSourceRecord(.ghSeedHandle(seed)))
+    }
+    if (methods::is(seed, "GenotypeDosageSeed")) {
+        return(.gdSeedSourceRecord(seed))
+    }
+    .stackSourceRecord(panel)
+}
+
+# TRUE when `panel` carries a `dosage` assay.
+# @noRd
+.hasDosageAssay <- function(panel) {
+    is_in("dosage", SummarizedExperiment::assayNames(panel))
+}
+
+# The genotype source of a per-chromosome VCF, GDS or PLINK1 set: its
+# dosages one row-bind of its files' seeds, as .stackDosagePanels() binds
+# them, so each file's rows are a block of the panel's, in order. Each
+# chromosome is mapped to the file whose block holds it. The seeds do not
+# know the set's meta file, so the set is named as one given as a vector
+# is (.chromMetaPath()). NULL for any other assay, and for a set cut or
+# reordered since, whose blocks no longer follow its files.
+# @noRd
+.stackSourceRecord <- function(panel) {
+    dosage <- SummarizedExperiment::assay(
+        panel,
+        "dosage",
+        withDimnames = FALSE
+    )
+    node <- if (methods::is(dosage, "DelayedArray")) {
+        methods::slot(dosage, "seed")
+    }
+    if (!methods::is(node, "DelayedAbind")) {
+        return(NULL)
+    }
+    seeds <- methods::slot(node, "seeds")
+    blocks <- rep(seq_along(seeds), map_int(seeds, nrow))
+    stacked <- methods::slot(node, "along") == 1L &&
+        all(map_lgl(seeds, methods::is, "GenotypeDosageSeed")) &&
+        length(blocks) == nrow(panel)
+    if (!stacked) {
+        return(NULL)
+    }
+    records <- map(seeds, .gdSeedSourceRecord)
+    files <- distinct(tibble(
+        chrom = .ldRefChrom(panel),
+        path = map_chr(records, "path")[blocks]
+    ))
+    list(
+        format = records[[1L]]$format,
+        path = .chromMetaPath(set_names(files$path, files$chrom)),
+        chromPaths = set_names(files$path, files$chrom)
+    )
+}
+
+# `panel` with the records a panel pecotmr reads carries: where its
+# genotypes come from (.ldRefSource()) and, for a stochastic sketch, its
+# projection (.withLdProjection()), read from the sketch's sidecar once,
+# here. A panel built with SummarizedExperiment() from a GenotypeFile's
+# parts carries neither, its metadata being the caller's; every entry point
+# that takes a panel completes it so. One that records its source already,
+# and one held in memory, are returned as they are.
+# @noRd
+.withPanelRecords <- function(panel) {
+    md <- S4Vectors::metadata(panel)
+    source <- .seedSourceRecord(panel)
+    if (!is.null(md$genotypeSource) || is.null(source)) {
+        return(panel)
+    }
+    .withSourceProjection(S4Vectors::`metadata<-`(
+        panel,
+        value = c(md, list(genotypeSource = source))
+    ))
 }
 
 # @noRd
@@ -888,15 +1009,16 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
         methods::is(x, "GenotypeHandle")
 }
 
-# An already-open genotype source -- a panel, or a bare handle -- as given,
-# or NULL when the value is not one. Callers that accept "a panel, a bare
-# handle, or a spec to resolve" use this to separate the first two, which are
-# ready to use, from the third. A panel is the public shape (readGenotypes());
-# a bare handle is what internal callers and objects serialised before the
-# change still carry.
+# An already-open genotype source -- a GenotypeFile, a panel, or a bare
+# handle -- as given, or NULL when the value is not one. Callers that accept
+# "an open source or a spec to resolve" use this to separate the first,
+# which is ready to use, from the second; .genotypeExperiment() makes any of
+# them a panel. A GenotypeFile and a panel built from its parts are the
+# public shapes; a bare handle is what internal callers and objects
+# serialised before the change still carry.
 # @noRd
 .openGenotypeSource <- function(x) {
-    if (.ldIsPanel(x)) x else NULL
+    if (.ldIsPanel(x) || methods::is(x, "GenotypeFile")) x else NULL
 }
 
 # ---------- LD reference: its own view of itself ----------
@@ -1264,7 +1386,9 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
 }
 
 # Require a non-NULL LD reference: a genotype panel (a
-# RangedSummarizedExperiment, or a bare GenotypeHandle) or an LdMatrix.
+# RangedSummarizedExperiment, or a bare GenotypeHandle), a GenotypeMixture or
+# an LdMatrix. The exported functions open a GenotypeFile as its panel
+# (.ldRefOpen()) before it gets here, so the message names it among them.
 # @noRd
 .ldFromRefValidate <- function(ldReference, label) {
     if (is.null(ldReference)) {
@@ -1278,9 +1402,8 @@ resolveGenotypePathForRegion <- function(metaPath, region) {
     # serialised before the slot became an RSE carry.
     if (!.ldIsReference(ldReference)) {
         msg <- glue(
-            "{label}: ldReference must be a genotype panel ",
-            "(RangedSummarizedExperiment or GenotypeHandle), a ",
-            "GenotypeMixture or an LdMatrix."
+            "{label}: ldReference must be a GenotypeFile, a genotype panel ",
+            "built from one, a GenotypeMixture or an LdMatrix."
         )
         abort(msg)
     }
@@ -3807,9 +3930,10 @@ ldClumpByScore <- function(
 #'   2, so they refuse fractional dosages (imputed, or a stochastic sketch's)
 #'   rather than round them; \code{"internal"} correlates dosages as they
 #'   are.
-#' @param X A numeric dosage matrix (samples x variants), or a genotype panel
-#'   -- a \code{RangedSummarizedExperiment} whose dosage assay reads through
-#'   a genotype handle.
+#' @param X A numeric dosage matrix (samples x variants), a
+#'   \code{\link{GenotypeFile}}, or a genotype panel -- a
+#'   \code{RangedSummarizedExperiment} whose dosage assay reads from the
+#'   genotype files.
 #' @param method Estimator: \code{"sample"} (default), \code{"population"}
 #'   or \code{"gcta"}. The last two are \code{"internal"}-only.
 #' @param backend \code{"internal"} (default), \code{"snprelate"} or
@@ -3856,6 +3980,17 @@ computeLd <- function(
 ) {
     if (is.null(X)) {
         abort("X must be provided.")
+    }
+    if (methods::is(X, "GenotypeFile")) {
+        return(computeLd(
+            .ldRefOpen(X),
+            method = method,
+            backend = backend,
+            trimSamples = trimSamples,
+            shrinkage = shrinkage,
+            onDisk = onDisk,
+            snpIdx = snpIdx
+        ))
     }
     method <- arg_match(method)
     backend <- arg_match(backend)

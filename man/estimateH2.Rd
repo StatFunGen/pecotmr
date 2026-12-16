@@ -56,14 +56,14 @@ S4Vectors::mcols(gr) <- S4Vectors::DataFrame(
   Z = rnorm(length(ldScoreExample)),
   N = 100000L)
 if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-    panel <- readGenotypes(
+    ref <- GenotypeFile(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )
     ss <- GwasSumStats(
         studyName = "trait1",
         entry = list(gr),
         genome = unique(unname(GenomeInfoDb::genome(ldScoreExample))),
-        ldReference = panel
+        ldReference = ref
     )
     # S-LDSC's settings, unstratified.
     sldsc <- H2EstimateParam(

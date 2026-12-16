@@ -36,7 +36,7 @@ wins).}
 
 \item{ldReference}{The LD reference the statistics' variants are matched
 to by \code{stat$variantNames}: a genotype panel (see
-\code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+\code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 \code{\link{LdMatrix}}. \code{mr.mash.rss} is given the LD over these
 variants: a factor of it for a genotype panel or a
 \code{GenotypeMixture} (its \code{X}), so the variants x variants

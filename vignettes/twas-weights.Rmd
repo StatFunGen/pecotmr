@@ -382,12 +382,13 @@ and so on; `dprVb`, `dprAdaptiveGibbs` and `sparsevb` have none.
 `enet` mixes the lasso and ridge penalties at `alpha = 0.5` on either input;
 `methods = list(enet = list(alpha = 0.3))` sets another mixing. Those are what
 `twasWeightsPipeline()` calls when the input is a `QtlSumStats`. The LD
-reference is the same `ldReference` the rest of the package takes: a genotype
-panel from `readGenotypes()`, a `GenotypeMixture` or an `LdMatrix`, matched to
-the statistics by their `variantNames`. lassosum, the penalized methods,
-PRS-CS and SDPR use a genotype reference through its standardized genotypes
-without forming the LD matrix; the mr.ash and mr.mash engines, qgg, hibayes
-and bigsnpr take the matrix, which is formed over the statistics' variants.
+reference is the same `ldReference` the rest of the package takes: a
+`GenotypeFile` (or a genotype panel built from one), a `GenotypeMixture` or an
+`LdMatrix`, matched to the statistics by their `variantNames`. lassosum, the
+penalized methods, PRS-CS and SDPR use a genotype reference through its
+standardized genotypes without forming the LD matrix; the mr.ash and mr.mash
+engines, qgg, hibayes and bigsnpr take the matrix, which is formed over the
+statistics' variants.
 
 Each Bayesian alphabet method runs on several engines, chosen with `backend`.
 On individual-level data, `bayesB` defaults to BGLR and the others to qgg,

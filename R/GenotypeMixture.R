@@ -14,7 +14,7 @@ NULL
 
 #' @title Mixture of Genotype Panels
 #' @description A \code{GenotypeMixture} uses several genotype panels (see
-#'   \code{\link{readGenotypes}}) as one LD reference whose LD is the
+#'   \code{\link{GenotypeFile}}) as one LD reference whose LD is the
 #'   weighted average of theirs, \eqn{\sum_k w_k R_k}. That is the LD of
 #'   summary statistics meta-analysed across cohorts, with each cohort's
 #'   weight its share of the GWAS sample size.
@@ -67,7 +67,7 @@ setValidity("GenotypeMixture", function(object) {
     character()
 }
 
-# A panel as a mixture holds it: the RSE readGenotypes() returns.
+# A panel as a mixture holds it: an RSE built from a GenotypeFile's parts.
 # @noRd
 .gmIsPanel <- function(x) {
     methods::is(x, "RangedSummarizedExperiment")
@@ -111,16 +111,19 @@ setValidity("GenotypeMixture", function(object) {
 #'   orientation. The mixture covers the variants every panel carries; a
 #'   variant some panel lacks is left out, with a message.
 #' @param panels A named list of at least two genotype panels (see
-#'   \code{\link{readGenotypes}}). The names are the cohorts: they name the
+#'   \code{\link{GenotypeFile}}). The names are the cohorts: they name the
 #'   mixture's experiments and prefix its samples.
 #' @param mixtureWeights One non-negative weight per panel, summing to 1;
 #'   typically each cohort's share of the GWAS sample size. Matched to the
 #'   panels by name when named, by position otherwise.
 #' @return A \code{GenotypeMixture}.
 #' @examples
-#' panel <- readGenotypes(plink2Prefix = file.path(system.file("extdata",
+#' gf <- GenotypeFile(plink2Prefix = file.path(system.file("extdata",
 #'   "ld_reference", "chr22", package = "pecotmr"),
 #'   "protocol_example.LD.chr22"))
+#' panel <- SummarizedExperiment::SummarizedExperiment(
+#'   assays = list(dosage = DelayedArray::DelayedArray(gf)),
+#'   rowRanges = SummarizedExperiment::rowRanges(gf))
 #' half <- seq_len(ncol(panel) / 2)
 #' mix <- GenotypeMixture(list(EUR = panel[, half], AFR = panel[, -half]),
 #'   mixtureWeights = c(EUR = 0.7, AFR = 0.3))
@@ -132,7 +135,10 @@ GenotypeMixture <- function(panels, mixtureWeights) {
     .gmAssertPanels(panels)
     panels <- map(panels, .asLdRef)
     if (!all(map_lgl(panels, .gmIsPanel))) {
-        abort("Every element of `panels` must be a genotype panel.")
+        abort(str_c(
+            "Every element of `panels` must be a GenotypeFile or a genotype ",
+            "panel."
+        ))
     }
     w <- .gmNamedWeights(mixtureWeights, names(panels))
     ref <- panels[[1L]]

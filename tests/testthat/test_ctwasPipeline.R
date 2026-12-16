@@ -792,7 +792,7 @@ test_that(".ctwasLdPanelKey: returns the file behind an existing sketch", {
 test_that(".ctwasLdPanelKey: a VCF panel's key is its file", {
     skip_if_not_installed("VariantAnnotation")
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), c("s1", "s2", "s3"))
-    panel <- suppressWarnings(readGenotypes(vcf))
+    panel <- suppressWarnings(.openPanel(vcf))
     expect_equal(pecotmr:::.ctwasLdPanelKey(panel), normalizePath(vcf))
 })
 
@@ -821,7 +821,7 @@ test_that(".ctwasLdPanelKey: errors when no candidate file exists", {
 
 test_that(".ctwasLdPanelKey: a mixture checks each panel; memory needs none", {
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(test_path("test_data", "test_variants.bed"))
+    panel <- .openPanel(test_path("test_data", "test_variants.bed"))
     mix <- GenotypeMixture(
         list(a = panel[, 1:40], b = panel[, 41:100]),
         mixtureWeights = c(0.5, 0.5)
@@ -836,7 +836,7 @@ test_that(".ctwasLdPanelKey: a mixture checks each panel; memory needs none", {
         ),
         dir
     )
-    copy <- readGenotypes(file.path(dir, "test_variants.bed"))
+    copy <- .openPanel(file.path(dir, "test_variants.bed"))
     gone <- GenotypeMixture(
         list(a = copy[, 1:40], b = panel[, 41:100]),
         mixtureWeights = c(0.5, 0.5)
@@ -5106,7 +5106,7 @@ test_that("ctwas LD assembly reports a missing LD sketch like the rest", {
     )
     expect_error(
         pecotmr:::.ctwasPanelFor("not a panel"),
-        "must be a genotype panel"
+        "must be a GenotypeFile, a genotype panel"
     )
 })
 

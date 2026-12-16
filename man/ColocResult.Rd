@@ -20,7 +20,7 @@ frames with a \code{variant_id} column and a \code{SNP.PP.H4} column,
 all with the same columns.}
 
 \item{ldReference}{Optional LD reference -- a genotype panel (see
-\code{\link{readGenotypes}}), a \code{GenotypeMixture} or an
+\code{\link{GenotypeFile}}), a \code{GenotypeMixture} or an
 \code{LdMatrix} -- for every pair, or a list with one per pair; used by
 \code{\link{colocCredibleSets}} to compute purity. Each distinct
 reference is stored once.}

@@ -163,7 +163,7 @@ test_that("every estimateH2 method runs on the bundled LD references", {
         Z = rnorm(length(ldScoreExample)),
         N = 100000L
     )
-    panel <- readGenotypes(
+    panel <- .openPanel(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )
     ss <- GwasSumStats(

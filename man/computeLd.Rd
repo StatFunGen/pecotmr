@@ -15,9 +15,10 @@ computeLd(
 )
 }
 \arguments{
-\item{X}{A numeric dosage matrix (samples x variants), or a genotype panel
--- a \code{RangedSummarizedExperiment} whose dosage assay reads through
-a genotype handle.}
+\item{X}{A numeric dosage matrix (samples x variants), a
+\code{\link{GenotypeFile}}, or a genotype panel -- a
+\code{RangedSummarizedExperiment} whose dosage assay reads from the
+genotype files.}
 
 \item{method}{Estimator: \code{"sample"} (default), \code{"population"}
 or \code{"gcta"}. The last two are \code{"internal"}-only.}

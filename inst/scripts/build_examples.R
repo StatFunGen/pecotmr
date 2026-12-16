@@ -22,12 +22,12 @@ library(purrr)
 set.seed(20260620L)
 
 # -----------------------------------------------------------------------------
-# 1. Read the bundled toy PLINK1 reference as a panel and pick a small
+# 1. Open the bundled toy PLINK1 reference and pick a small
 #    contiguous window for fast vignette builds.
 # -----------------------------------------------------------------------------
 toyBed <- system.file("extdata", "toy_ref.bed", package = "pecotmr")
 toyStem <- sub("\\.bed$", "", toyBed)
-toyRef <- readGenotypes(plink1Prefix = toyStem)
+toyRef <- GenotypeFile(plink1Prefix = toyStem)
 
 # Pick the first 200 variants in a contiguous chr22 window for a small
 # but realistic LD block.
@@ -76,7 +76,7 @@ snpStats::write.plink(
     snp.major = TRUE,
     na.code = 0L
 )
-gh <- readGenotypes(plink1Prefix = smallStem)
+gh <- pecotmr:::.genotypeFilePanel(GenotypeFile(plink1Prefix = smallStem))
 
 # Point the panel at a portable bundled-resource reference
 # ("pecotmr://extdata/<stem>") before any object is built from it, so the .rda
@@ -139,8 +139,7 @@ phenoSe <- SummarizedExperiment::SummarizedExperiment(
 qtlDatasetExample <- QtlDataset(
     studyName = "study1",
     genotypes = gh,
-    phenotypes = list(brain = phenoSe),
-    genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+    phenotypes = list(brain = phenoSe)
 )
 
 # -----------------------------------------------------------------------------
@@ -233,8 +232,7 @@ phenoSe2 <- SummarizedExperiment::SummarizedExperiment(
 qd2 <- QtlDataset(
     studyName = "study2",
     genotypes = gh,
-    phenotypes = list(brain = phenoSe2),
-    genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+    phenotypes = list(brain = phenoSe2)
 )
 
 multiStudyQtlDatasetExample <- MultiStudyQtlDataset(

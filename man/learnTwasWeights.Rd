@@ -82,7 +82,7 @@ are already standardized. Default \code{FALSE}.}
 on the weights (e.g. \code{"expression"}).}
 
 \item{ldReference}{An LD reference (a genotype panel, see
-\code{\link{readGenotypes}}, a \code{GenotypeMixture} or an
+\code{\link{GenotypeFile}}, a \code{GenotypeMixture} or an
 \code{LdMatrix}) to record on the weights, or \code{NULL}.}
 
 \item{verbose}{Integer controlling verbosity level: 0 = suppress all

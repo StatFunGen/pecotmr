@@ -587,7 +587,7 @@ test_that("matchVariantsToKeep uses position-only matching when no alleles", {
 })
 
 # ===========================================================================
-# readGenotypes + extractBlockGenotypes: plink2 tests
+# GenotypeFile + extractBlockGenotypes: plink2 tests
 # ===========================================================================
 
 test_that("readGenotypeHandle reads a plink2 fileset with all its variants", {
@@ -692,7 +692,7 @@ test_that("loadGenotypeRegion attaches afreq info for plink2", {
     expect_true(all(vi$alt_freq >= 0 & vi$alt_freq <= 1))
 })
 
-test_that("readGenotypes plink2 sample names match psam IIDs", {
+test_that("GenotypeFile plink2 sample names match psam IIDs", {
     skip_if_not_installed("pgenlibr")
     td <- test_path("test_data")
     handle <- readGenotypeHandle(
@@ -703,7 +703,7 @@ test_that("readGenotypes plink2 sample names match psam IIDs", {
     expect_equal(length(unique(sampleIds(handle))), 100L)
 })
 
-# Tests for genotype loading via readGenotypes + extractBlockGenotypes,
+# Tests for genotype loading via GenotypeFile + extractBlockGenotypes,
 # and the loadGenotypeRegion dispatcher.
 
 # Fixtures: 100 samples x 349 variants on chr21:17513228-17592874
@@ -749,9 +749,9 @@ checkGenotypeResult <- function(
     )
 }
 
-# --- readGenotypes: PLINK1, VCF and GDS panels -------------------------------
+# --- GenotypeFile: PLINK1, VCF and GDS panels --------------------------------
 
-test_that("readGenotypes reads PLINK1, VCF and GDS files as panels", {
+test_that("GenotypeFile reads PLINK1, VCF and GDS files as panels", {
     skip_if_not_installed("PlinkMatrix")
     skip_if_not_installed("VariantAnnotation")
     skip_if_not_installed("gdsfmt")
@@ -763,7 +763,7 @@ test_that("readGenotypes reads PLINK1, VCF and GDS files as panels", {
     )
     for (format in names(sources)) {
         sourceArgs <- sources[[format]]
-        panel <- exec(readGenotypes, !!!sourceArgs)
+        panel <- exec(.openPanel, !!!sourceArgs)
         expect_s4_class(panel, "RangedSummarizedExperiment")
         expect_equal(dim(panel), c(n_variants, n_samples), info = format)
         expect_equal(
@@ -1018,13 +1018,13 @@ test_that("loadGenotypeRegion errors on unrecognized format", {
 
 # --- Cross-format consistency -------------------------------------------------
 
-test_that("PLINK1 and PLINK2 readGenotypes return consistent alleles", {
+test_that("PLINK1 and PLINK2 GenotypeFiles return consistent alleles", {
     skip_if_not_installed("PlinkMatrix")
     skip_if_not_installed("pgenlibr")
     # The fixture's two PLINK copies hold the same variants and calls, read
     # by different readers: PlinkMatrix and pgenlibr.
-    p1 <- readGenotypes(plink1Prefix = plink_prefix)
-    p2 <- readGenotypes(plink2Prefix = plink_prefix)
+    p1 <- .openPanel(plink1Prefix = plink_prefix)
+    p2 <- .openPanel(plink2Prefix = plink_prefix)
     rr1 <- S4Vectors::mcols(SummarizedExperiment::rowRanges(p1))
     rr2 <- S4Vectors::mcols(SummarizedExperiment::rowRanges(p2))
     expect_equal(rr1$A1, rr2$A1)
@@ -1177,7 +1177,7 @@ test_that("single-shard sharded handle equals the single-file handle", {
     expect_equal(.shardDose(sh, 1:10), .shardDose(ref, 1:10))
 })
 
-test_that("readGenotypes(genoMeta=) forwards `format` to the shard reader", {
+test_that(".openPanel(genoMeta=) forwards `format` to the shard reader", {
     skip_if_not_installed("pgenlibr")
     # Regression: the path = "missing" method bound `format` to its own formal
     # and then called GenotypeHandle(...) without it, so an explicit format was
@@ -1191,7 +1191,7 @@ test_that("readGenotypes(genoMeta=) forwards `format` to the shard reader", {
         },
         .package = "pecotmr"
     )
-    readGenotypes(
+    .openPanel(
         genoMeta = c("21" = file.path(test_data_dir, "test_variants.pgen")),
         format = "plink2"
     )
@@ -1234,9 +1234,9 @@ test_that("genoMeta meta-file form matches the named-vector form", {
 # loadGenotypeRegion keeps without a sidecar.
 # ===========================================================================
 
-# --- readGenotypes dispatch + handle-constructor file-not-found stops --------
+# --- GenotypeFile dispatch + handle-constructor file-not-found stops ---------
 
-test_that("readGenotypes errors on unsupported format", {
+test_that("a genotype reader errors on an unsupported format", {
     expect_error(
         readGenotypeHandle("/whatever/path", format = "bogusFormat"),
         "Unsupported genotype format: bogusFormat"
@@ -1246,7 +1246,7 @@ test_that("readGenotypes errors on unsupported format", {
 test_that("a PLINK1 panel errors when its trio is absent", {
     skip_if_not_installed("PlinkMatrix")
     expect_error(
-        readGenotypes(
+        .openPanel(
             plink1Prefix = file.path(tempdir(), "missingPlink1Prefix")
         ),
         "Plink file.*File does not exist"
@@ -1364,8 +1364,8 @@ test_that("a path naming no genotype format is refused by its caller", {
         )
     }
     expect_error(
-        readGenotypes(file.path(tempdir(), "thing.qzx")),
-        "readGenotypes: .* is neither a genotype file nor a PLINK prefix"
+        .openPanel(file.path(tempdir(), "thing.qzx")),
+        "GenotypeFile: .* is neither a genotype file nor a PLINK prefix"
     )
 })
 
@@ -1607,11 +1607,11 @@ test_that("a PLINK1, GDS or delayed PLINK2 read honours request order", {
     stem <- test_path("test_data", "test_variants")
     arrays <- list(
         plink1 = SummarizedExperiment::assay(
-            readGenotypes(plink1Prefix = stem),
+            .openPanel(plink1Prefix = stem),
             "dosage"
         ),
         gds = SummarizedExperiment::assay(
-            readGenotypes(str_c(stem, ".gds")),
+            .openPanel(str_c(stem, ".gds")),
             "dosage"
         ),
         plink2 = genotypeDelayedArray(
@@ -1662,16 +1662,16 @@ test_that("ordering uses FILE position, not the snpInfo row number", {
 })
 
 # ---------------------------------------------------------------------------
-# readGenotypes(): the exported entry point returns a genotype PANEL.
+# GenotypeFile(): the exported entry point holds a genotype PANEL's parts.
 #
 # The handle is the seed layer beneath it and is no longer public. These pin
 # the panel contract; the tests above exercise the reader machinery through
 # readGenotypeHandle() and assert on the handle itself.
 # ---------------------------------------------------------------------------
 
-test_that("readGenotypes returns a panel, not a handle", {
+test_that("a GenotypeFile opens a panel, not a handle", {
     skip_if_not_installed("pgenlibr")
-    panel <- readGenotypes(
+    panel <- .openPanel(
         test_path("test_data", "test_variants"),
         format = "plink2"
     )
@@ -1694,7 +1694,7 @@ test_that("readGenotypes returns a panel, not a handle", {
 
 test_that("the panel's assay is delayed and its seed is the handle", {
     skip_if_not_installed("pgenlibr")
-    panel <- readGenotypes(
+    panel <- .openPanel(
         test_path("test_data", "test_variants"),
         format = "plink2"
     )
@@ -1714,7 +1714,7 @@ test_that("the panel's assay is delayed and its seed is the handle", {
 
 test_that("a panel answers panel questions without the handle", {
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(
+    panel <- .openPanel(
         test_path("test_data", "test_variants"),
         format = "plink1"
     )
@@ -1727,40 +1727,40 @@ test_that("a panel answers panel questions without the handle", {
     expect_true(all(is_in(c("SNP", "A1", "A2"), cn)))
 })
 
-test_that("readGenotypes names a panel by keyword when path is missing", {
+test_that("GenotypeFile names a panel by keyword when path is missing", {
     # GenotypeHandle is internal now, so its source vocabulary (prefixes,
     # explicit triplets, genoMeta) has to stay reachable from the public
     # entry point or it is gone from the API entirely.
     skip_if_not_installed("PlinkMatrix")
     stem <- test_path("test_data", "test_variants")
-    byPath <- readGenotypes(stem, format = "plink1")
-    byPrefix <- readGenotypes(plink1Prefix = stem)
+    byPath <- .openPanel(stem, format = "plink1")
+    byPrefix <- .openPanel(plink1Prefix = stem)
     expect_equal(dim(byPrefix), dim(byPath))
     expect_equal(rownames(byPrefix), rownames(byPath))
     expect_equal(colnames(byPrefix), colnames(byPath))
 })
 
-test_that("readGenotypes reaches the explicit-triplet source too", {
+test_that("GenotypeFile reaches the explicit-triplet source too", {
     skip_if_not_installed("PlinkMatrix")
     stem <- test_path("test_data", "test_variants")
-    panel <- readGenotypes(
+    panel <- .openPanel(
         bed = str_c(stem, ".bed"),
         bim = str_c(stem, ".bim"),
         fam = str_c(stem, ".fam")
     )
     expect_s4_class(panel, "RangedSummarizedExperiment")
-    expect_equal(dim(panel), dim(readGenotypes(stem, format = "plink1")))
+    expect_equal(dim(panel), dim(.openPanel(stem, format = "plink1")))
 })
 
-test_that("readGenotypes reaches the explicit PLINK2 triplet source", {
+test_that("GenotypeFile reaches the explicit PLINK2 triplet source", {
     skip_if_not_installed("pgenlibr")
     stem <- test_path("test_data", "test_variants")
-    panel <- readGenotypes(
+    panel <- .openPanel(
         pgen = str_c(stem, ".pgen"),
         pvar = str_c(stem, ".pvar"),
         psam = str_c(stem, ".psam")
     )
-    byPrefix <- readGenotypes(plink2Prefix = stem)
+    byPrefix <- .openPanel(plink2Prefix = stem)
     expect_s4_class(panel, "RangedSummarizedExperiment")
     expect_equal(rownames(panel), rownames(byPrefix))
     expect_equal(colnames(panel), colnames(byPrefix))
@@ -1842,35 +1842,59 @@ test_that("a legacy handle without fileIdx is not subset", {
 
 test_that("covariate colData aligns to the panel's samples", {
     f <- pecotmr:::.genotypeColData
-    ids <- c("s1", "s2")
-    # No covariates at all: an empty DataFrame that still names the samples.
-    empty <- f(matrix(numeric(0), 0L, 0L), ids)
-    expect_equal(rownames(empty), ids)
-    expect_equal(ncol(empty), 0L)
+    ids <- c("s1", "s2", "s3")
     # Unnamed rows of the right length are taken positionally.
-    cd <- f(matrix(1:2, 2L, 1L, dimnames = list(NULL, "pc1")), ids)
+    cd <- f(matrix(1:3, 3L, 1L, dimnames = list(NULL, "pc1")), ids)
     expect_equal(rownames(cd), ids)
-    expect_equal(as.numeric(cd$pc1), c(1, 2))
+    expect_equal(as.numeric(cd$pc1), c(1, 2, 3))
     # Unnamed rows of the WRONG length are an error, not a silent recycle.
     expect_error(
-        f(matrix(1, 3L, 1L), ids),
-        "has 3 rows but the panel has 2 samples"
+        f(matrix(1, 4L, 1L), ids),
+        "has 4 rows but the panel has 3 samples"
+    )
+    # Named rows are matched by name, in any order; a sample without a row
+    # has NA, as a genotype file often holds more samples than have
+    # covariates.
+    named <- f(
+        matrix(c(3, 1), 2L, 1L, dimnames = list(c("s3", "s1"), "pc1")),
+        ids
+    )
+    expect_equal(rownames(named), ids)
+    expect_equal(as.numeric(named$pc1), c(1, NA, 3))
+    # A row naming no sample of the panel is an error, not dropped: it most
+    # often means the two name their samples differently.
+    expect_error(
+        f(matrix(1, 2L, 1L, dimnames = list(c("s1", "FAM_s2"), "pc1")), ids),
+        "1 row\\(s\\) of 'genotypeCovariates' name no sample.*FAM_s2"
     )
 })
 
-test_that("a panel with no covariates gets an empty colData", {
+test_that("a panel keeps its own colData when there are no covariates", {
     skip_if_not_installed("PlinkMatrix")
-    prefix <- sub(
-        "\\.bed$",
-        "",
-        system.file("extdata", "toy_ref.bed", package = "pecotmr")
-    )
-    panel <- readGenotypes(plink1Prefix = prefix)
-    out <- pecotmr:::.genotypeExperimentCovariates(panel, NULL)
-    cd <- SummarizedExperiment::colData(out)
+    panel <- .openPanel(system.file(
+        "extdata",
+        "toy_ref.bed",
+        package = "pecotmr"
+    ))
+    # The panel a GenotypeFile opens names its samples and has no covariates.
+    cd <- SummarizedExperiment::colData(panel)
     expect_equal(ncol(cd), 0L)
-    # The samples are still named, so the assay keeps a column for each.
     expect_equal(rownames(cd), colnames(panel))
+    # An empty covariate matrix, what the loaders pass without a file, leaves
+    # the panel's own colData -- covariates it carries are not discarded.
+    withPc <- SummarizedExperiment::SummarizedExperiment(
+        assays = SummarizedExperiment::assays(panel, withDimnames = FALSE),
+        rowRanges = SummarizedExperiment::rowRanges(panel),
+        colData = S4Vectors::DataFrame(
+            pc1 = seq_len(ncol(panel)),
+            row.names = colnames(panel)
+        )
+    )
+    kept <- pecotmr:::.panelWithCovariates(
+        withPc,
+        matrix(numeric(0), 0L, 0L)
+    )
+    expect_identical(kept, withPc)
 })
 
 test_that("block extraction rejects a format it has no reader for", {
@@ -1941,10 +1965,10 @@ test_that("stochastic inversion is a no-op when no id matches the metadata", {
     expect_identical(out$X, X)
 })
 
-test_that("readGenotypes names its keyword sources, not `...`", {
+test_that("GenotypeFile names its keyword sources, not `...`", {
     # The sources used to ride `...` into GenotypeHandle(), so a misspelled
     # one was simply unset and the call failed later with "no source given".
-    expect_error(readGenotypes(plink1Prefx = "x"), "unused argument")
+    expect_error(GenotypeFile(plink1Prefx = "x"), "unused argument")
     # Every GenotypeHandle source is reachable by name: passing one gets past
     # argument matching and fails (if at all) on the source itself, never on
     # "unused argument".
@@ -1956,7 +1980,7 @@ test_that("readGenotypes names its keyword sources, not `...`", {
         err <- tryCatch(
             {
                 badArg <- set_names(list("nope"), nm)
-                exec(readGenotypes, !!!badArg)
+                exec(GenotypeFile, !!!badArg)
                 NULL
             },
             error = function(e) conditionMessage(e)
@@ -1989,7 +2013,7 @@ test_that("a BGEN file reads as the dosages its probabilities give", {
     for (compression in 0:2) {
         for (bits in c(3L, 8L, 16L)) {
             fx <- .bgw_fixture(bits = bits, compression = compression)
-            panel <- readGenotypes(fx$path)
+            panel <- .openPanel(fx$path)
             label <- str_c("compression ", compression, ", bits ", bits)
             expect_equal(dim(panel), c(5L, 6L), label = label)
             expect_equal(colnames(panel), fx$ids, label = label)
@@ -2023,11 +2047,11 @@ test_that("a BGEN file without sample ids reads them from its .sample", {
     skip_if_not_installed("DBI")
     skip_if_not_installed("RSQLite")
     fx <- .bgw_fixture(storeIds = FALSE)
-    panel <- readGenotypes(fx$path)
+    panel <- .openPanel(fx$path)
     expect_equal(colnames(panel), fx$ids)
     expect_equal(unname(.bgenPanelDosage(panel)), fx$dosage, tolerance = 1e-12)
     file.remove(str_c(str_remove(fx$path, "\\.bgen$"), ".sample"))
-    expect_error(readGenotypes(fx$path), "stores no sample ids")
+    expect_error(.openPanel(fx$path), "stores no sample ids")
 })
 
 test_that("a BGEN 1.1 (layout 1) file reads as its probabilities give", {
@@ -2037,7 +2061,7 @@ test_that("a BGEN 1.1 (layout 1) file reads as its probabilities give", {
     # 32768, zlib-compressed or not; a sample stored as all zeros is missing.
     for (compression in 0:1) {
         fx <- .bgw_fixture(compression = compression, layout = 1L)
-        panel <- readGenotypes(fx$path)
+        panel <- .openPanel(fx$path)
         label <- str_c("layout 1, compression ", compression)
         expect_equal(colnames(panel), fx$ids, label = label)
         expect_equal(
@@ -2054,7 +2078,7 @@ test_that("a BGEN file needs its .bgi index and a layout the spec defines", {
     skip_if_not_installed("RSQLite")
     fx <- .bgw_fixture()
     file.remove(str_c(fx$path, ".bgi"))
-    expect_error(readGenotypes(fx$path), "is read through its .bgi index")
+    expect_error(.openPanel(fx$path), "is read through its .bgi index")
     # The header is refused before any record is read.
     header <- function(layout, compression) {
         path <- withr::local_tempfile(
@@ -2072,9 +2096,9 @@ test_that("a BGEN file needs its .bgi index and a layout the spec defines", {
         )
         path
     }
-    expect_error(readGenotypes(header(3L, 1L)), "BGEN layout 3")
+    expect_error(.openPanel(header(3L, 1L)), "BGEN layout 3")
     expect_error(
-        readGenotypes(header(1L, 2L)),
+        .openPanel(header(1L, 2L)),
         "compressed with zstd, which the spec does not allow"
     )
 })
@@ -2095,11 +2119,11 @@ test_that("a corrupt BGEN header or sample block is refused", {
         path
     }
     expect_error(
-        readGenotypes(rewritten("short", bytes[1:10])),
+        .openPanel(rewritten("short", bytes[1:10])),
         "too short to be a BGEN file"
     )
     expect_error(
-        readGenotypes(rewritten(
+        .openPanel(rewritten(
             "magic",
             replace(bytes, 17:20, charToRaw("bgex"))
         )),
@@ -2107,11 +2131,11 @@ test_that("a corrupt BGEN header or sample block is refused", {
     )
     # The first flag byte's low two bits are the compression; 3 is undefined.
     expect_error(
-        readGenotypes(rewritten("flags", replace(bytes, 21L, as.raw(3L + 8L)))),
+        .openPanel(rewritten("flags", replace(bytes, 21L, as.raw(3L + 8L)))),
         "unknown BGEN compression \\(3\\)"
     )
     expect_error(
-        readGenotypes(rewritten("count", replace(bytes, 29L, as.raw(7L)))),
+        .openPanel(rewritten("count", replace(bytes, 29L, as.raw(7L)))),
         "sample block's sample count disagrees with its header"
     )
 })
@@ -2130,7 +2154,7 @@ test_that("a BGEN file's sample ids and records must match its header", {
         str_c(str_remove(fx$path, "\\.bgen$"), ".sample")
     )
     expect_error(
-        readGenotypes(fx$path),
+        .openPanel(fx$path),
         "declares 6 samples but 5 sample ids were found"
     )
     # A layout-1 record holding five samples' probabilities under a header
@@ -2144,7 +2168,7 @@ test_that("a BGEN file's sample ids and records must match its header", {
         fx$ids,
         layout = 1L
     )
-    panel <- readGenotypes(path)
+    panel <- .openPanel(path)
     expect_error(
         as.matrix(SummarizedExperiment::assay(panel, "dosage")),
         "layout-1 BGEN record holds the wrong amount of data"
@@ -2191,7 +2215,7 @@ test_that("bgen's haplotype example reads as its .haps gives it", {
     skip_if_not_installed("DBI")
     skip_if_not_installed("RSQLite")
     path <- test_path("test_data", "bgen", "haplotypes.bgen")
-    panel <- readGenotypes(path)
+    panel <- .openPanel(path)
     # Columns: chromosome, id, rsid, position, the two alleles, then two
     # haplotypes per sample.
     haps <- read.table(test_path("test_data", "bgen", "haplotypes.haps"))
@@ -2210,7 +2234,7 @@ test_that("a BGEN file reads as bigsnpr reads it", {
     # which rounds its dosages to two decimals.
     skip_if_not_installed("bigsnpr")
     fx <- .bgw_fixture(n = 40L, nVar = 12L, bits = 8L, compression = 1L)
-    ours <- .bgenPanelDosage(readGenotypes(fx$path))
+    ours <- .bgenPanelDosage(.openPanel(fx$path))
     ids <- str_c(
         fx$variants$chrom,
         fx$variants$pos,
@@ -2239,15 +2263,15 @@ test_that("a BGEN file serves every genotype route", {
     # table, the region loader, LD, and a mixture of cohorts.
     fx <- .bgw_fixture(n = 30L, nVar = 8L, bits = 16L)
     want <- fx$dosage
-    panel <- readGenotypes(fx$path)
-    sharded <- readGenotypes(genoMeta = c(`1` = fx$path))
+    panel <- .openPanel(fx$path)
+    sharded <- .openPanel(genoMeta = c(`1` = fx$path))
     expect_equal(unname(.bgenPanelDosage(sharded)), want, tolerance = 1e-12)
     meta <- withr::local_tempfile(fileext = ".tsv")
     writeLines(
         c("#chr\tstart\tend\tpath", str_c("chr1\t1\t10000\t", fx$path)),
         meta
     )
-    viaMeta <- readGenotypes(
+    viaMeta <- .openPanel(
         ldMeta = meta,
         block = GenomicRanges::GRanges("chr1:1-10000")
     )
@@ -2381,7 +2405,7 @@ test_that("every format reads some samples as the whole panel has them", {
     # In any order, and repeated, as DelayedArray may ask.
     samples <- c(9L, 2L, 2L, 6L)
     for (format in names(paths)) {
-        panel <- readGenotypes(paths[[format]])
+        panel <- .openPanel(paths[[format]])
         dosage <- SummarizedExperiment::assay(panel, "dosage")
         expect_equal(
             as.matrix(dosage[rows, samples]),
@@ -2411,7 +2435,7 @@ test_that("a PLINK2 read of some samples returns only those", {
     expect_equal(dim(some), c(2L, 3L))
     expect_equal(some, whole[c(2L, 7L), , drop = FALSE])
     # Per-chromosome files route the samples to each file's read.
-    sharded <- readGenotypes(
+    sharded <- .openPanel(
         genoMeta = c("21" = file.path(test_data_dir, "test_variants.pgen")),
         format = "plink2"
     )
@@ -2476,7 +2500,7 @@ test_that("a VCF panel names its variants and records where it came from", {
     skip_if_not_installed("VariantAnnotation")
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), samples3)
     expect_warning(
-        panel <- readGenotypes(vcf),
+        panel <- .openPanel(vcf),
         "1 VCF record\\(s\\) of .* carry more than one ALT allele"
     )
     rr <- SummarizedExperiment::rowRanges(panel)
@@ -2521,7 +2545,7 @@ test_that("a VCF record with no ALT allele holds no variant", {
         s3 = c("0/0", "0/0"),
         stringsAsFactors = FALSE
     )
-    panel <- readGenotypes(.writeTestVcf(records, samples3))
+    panel <- .openPanel(.writeTestVcf(records, samples3))
     expect_equal(rownames(panel), "rs1")
     expect_equal(.dose(panel), matrix(c(1, 2, 0), 1L))
 })
@@ -2531,7 +2555,7 @@ test_that("vcfArgs reach the read of the records", {
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), samples3)
     # Read without row names, no record has an ID of its own.
     panel <- suppressWarnings(
-        readGenotypes(vcf, vcfArgs = list(row.names = FALSE))
+        .openPanel(vcf, vcfArgs = list(row.names = FALSE))
     )
     expect_equal(
         pecotmr:::.panelLabels(SummarizedExperiment::rowRanges(panel))[2:3],
@@ -2542,17 +2566,17 @@ test_that("vcfArgs reach the read of the records", {
 test_that("a VCF that cannot be read lazily is refused before any read", {
     skip_if_not_installed("VariantAnnotation")
     expect_error(
-        readGenotypes("/no/such/file.vcf.gz"),
+        .openPanel("/no/such/file.vcf.gz"),
         "VCF file.*File does not exist"
     )
     vcf <- .writeTestVcf(.vcfGtOnly(.vcfOverlapRecords()), samples3)
     unindexed <- file.path(tempfile("vcf_"), "copy.vcf.gz")
     dir.create(dirname(unindexed))
     file.copy(vcf, unindexed)
-    expect_error(readGenotypes(unindexed), "tabix index")
+    expect_error(.openPanel(unindexed), "tabix index")
     bcf <- tempfile(fileext = ".bcf")
     file.copy(vcf, bcf)
-    expect_error(readGenotypes(bcf), "BCF file")
+    expect_error(.openPanel(bcf), "BCF file")
 })
 
 test_that("a VCF's dosage field must be one pecotmr can read", {
@@ -2564,7 +2588,7 @@ test_that("a VCF's dosage field must be one pecotmr can read", {
         format = c("GT", "DS"),
         ds = "G"
     )
-    expect_error(readGenotypes(perGenotype), "FORMAT/DS with Number=G")
+    expect_error(.openPanel(perGenotype), "FORMAT/DS with Number=G")
     noGenotypes <- .writeTestVcf(
         .vcfGtOnly(records),
         samples3,
@@ -2572,7 +2596,7 @@ test_that("a VCF's dosage field must be one pecotmr can read", {
         gt = FALSE
     )
     expect_error(
-        suppressWarnings(readGenotypes(noGenotypes)),
+        suppressWarnings(.openPanel(noGenotypes)),
         "neither FORMAT/DS nor FORMAT/GT"
     )
 })
@@ -2588,7 +2612,7 @@ test_that("a sketch's .afreq beside a VCF is recorded on its panel", {
         ),
         sub("\\.vcf\\.gz$", ".afreq", vcf)
     )
-    panel <- readGenotypes(vcf)
+    panel <- .openPanel(vcf)
     expect_equal(SummarizedExperiment::rowRanges(panel)$AF, c(0.25, 0.5))
     expect_equal(S4Vectors::metadata(panel)$ldProjection$nSamples, 20L)
 })
@@ -2599,13 +2623,13 @@ test_that("a GDS file that holds no genotypes pecotmr reads is refused", {
     skip_if_not_installed("gdsfmt")
     skip_if_not_installed("GDSArray")
     expect_error(
-        readGenotypes("/no/such/file.gds"),
+        .openPanel("/no/such/file.gds"),
         "GDS file.*File does not exist"
     )
     bare <- .writeTestGds(NULL, function(gds) {
         gdsfmt::add.gdsn(gds, "x", 1L)
     })
-    expect_error(readGenotypes(bare), "GDS file of format 'unknown'")
+    expect_error(.openPanel(bare), "GDS file of format 'unknown'")
 })
 
 test_that("a SNPRelate GDS whose genotypes disagree with its SNPs is refused", {
@@ -2626,7 +2650,7 @@ test_that("a SNPRelate GDS whose genotypes disagree with its SNPs is refused", {
         gdsfmt::put.attr.gdsn(node, "sample.order")
     })
     expect_error(
-        readGenotypes(f),
+        .openPanel(f),
         "genotype matrix of .* is 3 x 3, but the file lists 2 SNPs"
     )
 })
@@ -2634,7 +2658,7 @@ test_that("a SNPRelate GDS whose genotypes disagree with its SNPs is refused", {
 test_that("a SeqArray GDS without IDs names its variants by their alleles", {
     skip_if_not_installed("gdsfmt")
     skip_if_not_installed("GDSArray")
-    panel <- readGenotypes(.writeFakeSeqArray())
+    panel <- .openPanel(.writeFakeSeqArray())
     expect_equal(rownames(panel), "chr1:100:A:G")
     expect_equal(.dose(panel), matrix(0, 1L, 2L))
 })
@@ -2643,11 +2667,11 @@ test_that("SeqArray calls stored otherwise than as read are refused", {
     skip_if_not_installed("gdsfmt")
     skip_if_not_installed("GDSArray")
     expect_error(
-        readGenotypes(.writeFakeSeqArray(storage = "int8")),
+        .openPanel(.writeFakeSeqArray(storage = "int8")),
         "stores its genotype calls as Int8"
     )
     expect_error(
-        readGenotypes(.writeFakeSeqArray(nExtra = 1L)),
+        .openPanel(.writeFakeSeqArray(nExtra = 1L)),
         "1 genotype call\\(s\\) beyond its ploidy"
     )
 })
@@ -2669,7 +2693,7 @@ test_that("a SeqArray FORMAT/DS of another Number is refused", {
         "G"
     )
     gdsfmt::closefn.gds(opened)
-    expect_error(readGenotypes(gds), "stores FORMAT/DS with Number=G")
+    expect_error(.openPanel(gds), "stores FORMAT/DS with Number=G")
 })
 
 # ---- PLINK1 ----------------------------------------------------------------
@@ -2689,7 +2713,7 @@ test_that("a PLINK1 panel reads the dosages snpStats reads", {
         str_c(stem, ".fam")
     )
     want <- t(2 - methods::as(sm$genotypes, "numeric"))
-    panel <- readGenotypes(plink1Prefix = stem)
+    panel <- .openPanel(plink1Prefix = stem)
     expect_true(anyNA(want))
     expect_equal(.dose(panel), unname(want))
     expect_identical(rownames(panel), normalizeVariantId(sm$map$snp.name))
@@ -2720,8 +2744,8 @@ test_that("a panel's alleles read in upper case whatever the file's case", {
     alleles <- function(p) {
         S4Vectors::mcols(SummarizedExperiment::rowRanges(p))[, c("A1", "A2")]
     }
-    lower <- readGenotypes(plink1Prefix = stem)
-    upper <- readGenotypes(plink1Prefix = src)
+    lower <- .openPanel(plink1Prefix = stem)
+    upper <- .openPanel(plink1Prefix = src)
     expect_identical(alleles(lower), alleles(upper))
     expect_identical(rownames(lower), rownames(upper))
 })
@@ -2735,9 +2759,9 @@ test_that("a per-chromosome VCF, GDS or PLINK1 set stacks into one panel", {
     for (ext in c(".vcf.gz", ".gds", ".bed")) {
         p21 <- file.path(test_data_dir, paste0("test_variants", ext))
         p22 <- file.path(test_data_dir, paste0("test_variants_chr22", ext))
-        one21 <- readGenotypes(p21)
-        one22 <- readGenotypes(p22)
-        stacked <- readGenotypes(genoMeta = c("21" = p21, "22" = p22))
+        one21 <- .openPanel(p21)
+        one22 <- .openPanel(p22)
+        stacked <- .openPanel(genoMeta = c("21" = p21, "22" = p22))
         n21 <- nrow(one21)
         expect_equal(dim(stacked), c(n21 + nrow(one22), ncol(one21)))
         expect_equal(rownames(stacked), c(rownames(one21), rownames(one22)))
@@ -2760,7 +2784,7 @@ test_that("a per-chromosome VCF, GDS or PLINK1 set stacks into one panel", {
         # A stacked panel has no single seed to read through.
         expect_null(pecotmr:::.panelSeed(stacked))
         # Only the files of the chromosomes asked for are read.
-        only22 <- readGenotypes(
+        only22 <- .openPanel(
             genoMeta = c("21" = p21, "22" = p22),
             chroms = "22"
         )
@@ -2778,14 +2802,14 @@ test_that("a set's shards hold the same samples, one chromosome each", {
         "s1"
     )
     expect_error(
-        suppressWarnings(readGenotypes(
+        suppressWarnings(.openPanel(
             genoMeta = c("22" = chr22, "21" = other)
         )),
         "identical sample IDs"
     )
     again <- .writeTestVcf(records, samples3)
     expect_error(
-        suppressWarnings(readGenotypes(genoMeta = c(a = chr22, b = again))),
+        suppressWarnings(.openPanel(genoMeta = c(a = chr22, b = again))),
         "appears in more than one per-chromosome file"
     )
 })
@@ -2799,7 +2823,7 @@ test_that("a set's shards hold the same samples, one chromosome each", {
 test_that(".updatePanel reads a saved PLINK1 panel again through its backend", {
     skip_if_not_installed("PlinkMatrix")
     stem <- test_path("test_data", "test_variants")
-    fresh <- readGenotypes(stem, format = "plink1")
+    fresh <- .openPanel(stem, format = "plink1")
     saved <- .savedHandlePanel(fresh, stem, "plink1")
     SummarizedExperiment::colData(saved) <- S4Vectors::DataFrame(
         age = seq_len(ncol(fresh)),
@@ -2831,7 +2855,7 @@ test_that(".updatePanel reads a saved PLINK1 panel again through its backend", {
 test_that(".updatePanel gives a saved stochastic sketch its real n and AF", {
     skip_if_not_installed("pgenlibr")
     ref <- "pecotmr://extdata/ld_reference/chr22/protocol_example.LD.chr22"
-    fresh <- readGenotypes(.resolveGenotypeResourcePath(ref), format = "plink2")
+    fresh <- .openPanel(.resolveGenotypeResourcePath(ref), format = "plink2")
     saved <- .savedHandlePanel(fresh, ref, "plink2")
     # Saved before sketches recorded them, it passes for real genotypes.
     expect_false(.ldRefIsProjection(saved))
@@ -2849,7 +2873,7 @@ test_that(".updatePanel reads a saved per-chromosome panel again", {
         chr21 = test_path("test_data", "test_variants.bed"),
         chr22 = test_path("test_data", "test_variants_chr22.bed")
     )
-    fresh <- readGenotypes(genoMeta = files)
+    fresh <- .openPanel(genoMeta = files)
     saved <- .savedHandlePanel(fresh, "per-chromosome", "plink1", files)
     # One variant from each chromosome.
     keep <- c(2L, nrow(fresh) - 1L)
@@ -2865,7 +2889,7 @@ test_that(".updatePanel reads a saved per-chromosome panel again", {
 test_that(".updatePanel takes a saved bare handle as the panel over it", {
     skip_if_not_installed("PlinkMatrix")
     stem <- test_path("test_data", "test_variants")
-    fresh <- readGenotypes(stem, format = "plink1")
+    fresh <- .openPanel(stem, format = "plink1")
     handle <- .ldRefHandle(.savedHandlePanel(fresh, stem, "plink1"))
     up <- .updatePanel(handle)
     expect_s4_class(.panelSeed(up), "GenotypeDosageSeed")
@@ -2876,17 +2900,17 @@ test_that(".updatePanel leaves a current panel, or no panel, as it is", {
     skip_if_not_installed("PlinkMatrix")
     expect_null(.updatePanel(NULL))
     stem <- test_path("test_data", "test_variants")
-    plink1 <- readGenotypes(stem, format = "plink1")
+    plink1 <- .openPanel(stem, format = "plink1")
     expect_identical(.updatePanel(plink1), plink1)
     skip_if_not_installed("pgenlibr")
-    plink2 <- readGenotypes(stem, format = "plink2")
+    plink2 <- .openPanel(stem, format = "plink2")
     expect_identical(.updatePanel(plink2), plink2)
 })
 
 test_that(".updatePanel drops the copies of labels a saved panel kept", {
     skip_if_not_installed("pgenlibr")
     stem <- test_path("test_data", "test_variants")
-    plink2 <- readGenotypes(stem, format = "plink2")
+    plink2 <- .openPanel(stem, format = "plink2")
     saved <- .savedLabelledPanel(
         plink2,
         readGenotypeHandle(stem, format = "plink2")
@@ -2919,7 +2943,7 @@ test_that(".updatePanel drops the copies of labels a saved panel kept", {
 test_that(".updatePanel drops the row names of a VCF, GDS or PLINK1 seed", {
     skip_if_not_installed("PlinkMatrix")
     stem <- test_path("test_data", "test_variants")
-    plink1 <- readGenotypes(stem, format = "plink1")
+    plink1 <- .openPanel(stem, format = "plink1")
     slim <- .updatePanel(.savedLabelledPanel(plink1))
     expect_identical(.panelSeed(slim), .panelSeed(plink1))
     expect_identical(
@@ -2931,7 +2955,7 @@ test_that(".updatePanel drops the row names of a VCF, GDS or PLINK1 seed", {
 test_that(".updatePanel refuses a saved panel it cannot read again", {
     skip_if_not_installed("PlinkMatrix")
     stem <- test_path("test_data", "test_variants")
-    fresh <- readGenotypes(stem, format = "plink1")
+    fresh <- .openPanel(stem, format = "plink1")
     gone <- .savedHandlePanel(fresh, file.path(tempdir(), "nowhere"), "plink1")
     cnd <- tryCatch(.updatePanel(gone), error = identity)
     expect_s3_class(cnd, "pecotmrUnreadablePanel")

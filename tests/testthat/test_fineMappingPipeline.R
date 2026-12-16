@@ -86,8 +86,7 @@ context("fineMappingPipeline")
     QtlDataset(
         studyName = "study1",
         genotypes = gh,
-        phenotypes = phen,
-        genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+        phenotypes = phen
     )
 }
 
@@ -1083,7 +1082,7 @@ test_that("a joint fit reports the frequencies of the samples it keeps", {
     # s2's is, which it will.
     calls[seq(1L, nVariants, by = 2L), "s1"] <- "./."
     calls[1L, "s2"] <- "./."
-    panel <- readGenotypes(.writeTestVcf(
+    panel <- .openPanel(.writeTestVcf(
         data.frame(
             CHROM = "chr1",
             POS = 100L * seq_len(nVariants),
@@ -1140,7 +1139,7 @@ test_that("genes on several chromosomes fine-map without a seqlevels warning", {
         nrow = 40L,
         dimnames = list(NULL, samples)
     )
-    panel <- readGenotypes(.writeTestVcf(
+    panel <- .openPanel(.writeTestVcf(
         data.frame(
             CHROM = rep(c("chr1", "chr2"), each = 20L),
             POS = rep(100L * seq_len(20L), 2L),
@@ -2629,14 +2628,12 @@ test_that("fineMappingPipeline dispatches fsusie on traits per context", {
         s1 = QtlDataset(
             studyName = "s1",
             genotypes = .fmp_makeHandle(),
-            phenotypes = list(brain = .fmp_makeSe(traits = "ENSG_A")),
-            genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+            phenotypes = list(brain = .fmp_makeSe(traits = "ENSG_A"))
         ),
         s2 = QtlDataset(
             studyName = "s2",
             genotypes = .fmp_makeHandle(),
-            phenotypes = list(brain = .fmp_makeSe(traits = "ENSG_A")),
-            genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+            phenotypes = list(brain = .fmp_makeSe(traits = "ENSG_A"))
         )
     )
 )
@@ -2785,8 +2782,7 @@ test_that("a composed spec with the study stacks the studies' contexts", {
         phenotypes = list(
             brain = .fmp_makeSe(traits = c("ENSG_A", "ENSG_B")),
             liver = .fmp_makeSe(traits = c("ENSG_A", "ENSG_B"))
-        ),
-        genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+        )
     )
 }
 
@@ -7226,8 +7222,7 @@ test_that("a joint fit drops variants rare in one condition's samples", {
     qd <- QtlDataset(
         studyName = "study1",
         genotypes = gh,
-        phenotypes = list(brain = se[, 1:10], liver = se),
-        genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+        phenotypes = list(brain = se[, 1:10], liver = se)
     )
     res <- suppressMessages(fineMappingPipeline(
         qd,

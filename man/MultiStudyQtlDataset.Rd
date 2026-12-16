@@ -26,7 +26,7 @@ Construct a \code{MultiStudyQtlDataset} S4 object from a named
 }
 \examples{
 if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-    panel <- readGenotypes(
+    gf <- GenotypeFile(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )
     rng <- GenomicRanges::GRanges(
@@ -37,21 +37,21 @@ if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
     se <- SummarizedExperiment::SummarizedExperiment(
         assays = list(
             expression = matrix(
-                rnorm(ncol(panel)),
+                rnorm(ncol(gf)),
                 1,
-                dimnames = list("ENSG1", colnames(panel))
+                dimnames = list("ENSG1", colnames(gf))
             )
         ),
         rowRanges = rng
     )
     qd1 <- QtlDataset(
         studyName = "s1",
-        genotypes = panel,
+        genotypes = gf,
         phenotypes = list(brain = se)
     )
     qd2 <- QtlDataset(
         studyName = "s2",
-        genotypes = panel,
+        genotypes = gf,
         phenotypes = list(brain = se)
     )
     MultiStudyQtlDataset(qtlDatasets = list(s1 = qd1, s2 = qd2))

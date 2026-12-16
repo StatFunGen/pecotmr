@@ -124,84 +124,45 @@ setClass(
     if (length(object) < 2L) {
         return(NULL)
     }
-    traitRanges <- map(as.list(object), .msqdTraitRanges)
-    pairs <- utils::combn(seq_along(traitRanges), 2L)
+    positions <- map(as.list(object), .msqdTraitPositions)
+    pairs <- utils::combn(seq_along(positions), 2L)
     dsNames <- names(object)
     list_c(compact(map(
         seq_len(ncol(pairs)),
         .msqdPairErrors,
         pairs = pairs,
-        traitRanges = traitRanges,
+        positions = positions,
         dsNames = dsNames
     )))
 }
 
-# Per-dataset trait -> rowRanges map (first occurrence of each trait id).
+# Per-dataset trait positions, one row per trait id: its first sighting
+# across the contexts, in context order.
 # @noRd
-.msqdTraitRanges <- function(qd) {
-    pairs <- .msqdConcat(map(contexts(qd), .msqdContextTraitRanges, qd = qd))
-    if (length(pairs) == 0L) {
-        return(list())
-    }
-    # First occurrence of each trait id wins, as the "only set it while still
-    # NULL" assignment did.
-    tids <- map_chr(pairs, "tid")
-    keep <- !duplicated(tids)
-    set_names(map(pairs[keep], "range"), tids[keep])
+.msqdTraitPositions <- function(qd) {
+    seen <- .qtlTraitPositionsOf(.qtlPhenotypeList(qd))
+    distinct(seen, .data$trait, .keep_all = TRUE)
 }
 
+# Inconsistency errors for the k-th dataset pair: the traits both datasets
+# place, where they place them differently, in the first dataset's order. A
+# missing trait id matches nothing.
 # @noRd
-.msqdConcat <- function(pieces) {
-    if (length(pieces) == 0L) {
-        return(list())
-    }
-    list_c(pieces)
-}
-
-# @noRd
-.msqdTraitRangePair <- function(i, ids, rr) {
-    list(tid = ids[[i]], range = rr[i])
-}
-
-# One context's (trait, range) pairs in row order.
-# @noRd
-.msqdContextTraitRanges <- function(ctx, qd) {
-    se <- .qtlContextSe(qd, ctx)
-    map(
-        seq_along(rownames(se)),
-        .msqdTraitRangePair,
-        ids = rownames(se),
-        rr = SummarizedExperiment::rowRanges(se)
-    )
-}
-
-# Inconsistency errors for the k-th dataset pair.
-# @noRd
-.msqdPairErrors <- function(k, pairs, traitRanges, dsNames) {
-    a <- traitRanges[[pairs[1L, k]]]
-    b <- traitRanges[[pairs[2L, k]]]
-    shared <- intersect(names(a), names(b))
-    bad <- shared[!map_lgl(shared, .msqdRangesEqual, a = a, b = b)]
-    if (length(bad) == 0L) {
+.msqdPairErrors <- function(k, pairs, positions, dsNames) {
+    a <- positions[[pairs[1L, k]]]
+    b <- positions[[pairs[2L, k]]]
+    inB <- match(a$trait, b$trait, incomparables = NA)
+    shared <- which(!is.na(inB))
+    moved <- shared[.qtlPositionsDiffer(a[shared, ], b[inB[shared], ])]
+    if (length(moved) == 0L) {
         return(NULL)
     }
     map_chr(
-        bad,
+        a$trait[moved],
         .msqdTraitError,
         ni = dsNames[pairs[1L, k]],
         nj = dsNames[pairs[2L, k]]
     )
-}
-
-# TRUE when trait `tid`'s ranges match across the two datasets.
-# @noRd
-.msqdRangesEqual <- function(tid, a, b) {
-    identical(
-        as.character(GenomicRanges::seqnames(a[[tid]])),
-        as.character(GenomicRanges::seqnames(b[[tid]]))
-    ) &&
-        GenomicRanges::start(a[[tid]]) == GenomicRanges::start(b[[tid]]) &&
-        GenomicRanges::end(a[[tid]]) == GenomicRanges::end(b[[tid]])
 }
 
 # @noRd
@@ -230,7 +191,7 @@ setClass(
 #' @return A \code{MultiStudyQtlDataset} object.
 #' @examples
 #' if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-#'     panel <- readGenotypes(
+#'     gf <- GenotypeFile(
 #'         system.file("extdata", "toy_ref.bed", package = "pecotmr")
 #'     )
 #'     rng <- GenomicRanges::GRanges(
@@ -241,21 +202,21 @@ setClass(
 #'     se <- SummarizedExperiment::SummarizedExperiment(
 #'         assays = list(
 #'             expression = matrix(
-#'                 rnorm(ncol(panel)),
+#'                 rnorm(ncol(gf)),
 #'                 1,
-#'                 dimnames = list("ENSG1", colnames(panel))
+#'                 dimnames = list("ENSG1", colnames(gf))
 #'             )
 #'         ),
 #'         rowRanges = rng
 #'     )
 #'     qd1 <- QtlDataset(
 #'         studyName = "s1",
-#'         genotypes = panel,
+#'         genotypes = gf,
 #'         phenotypes = list(brain = se)
 #'     )
 #'     qd2 <- QtlDataset(
 #'         studyName = "s2",
-#'         genotypes = panel,
+#'         genotypes = gf,
 #'         phenotypes = list(brain = se)
 #'     )
 #'     MultiStudyQtlDataset(qtlDatasets = list(s1 = qd1, s2 = qd2))

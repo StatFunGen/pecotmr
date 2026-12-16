@@ -25,7 +25,7 @@ single-valued \code{study} / \code{genotypePath} /
 
 \item{studyName}{Study identifier; reconciled with a \code{study} column.}
 
-\item{genotypes}{A genotype panel (see \code{\link{readGenotypes}}) or
+\item{genotypes}{A genotype panel (see \code{\link{GenotypeFile}}) or
 a genotype path/prefix; reconciled with a \code{genotypePath} column.}
 
 \item{genotypeCovariates}{A numeric matrix (samples x covariates) or a path

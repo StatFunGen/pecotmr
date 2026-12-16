@@ -37,7 +37,7 @@ every outcome gets \code{NA}.}
 
 \item{ldReference}{Optional named list of the LD references the summary
 statistics were matched against: genotype panels (see
-\code{\link{readGenotypes}}), \code{GenotypeMixture} or \code{LdMatrix}
+\code{\link{GenotypeFile}}), \code{GenotypeMixture} or \code{LdMatrix}
 objects.}
 
 \item{computingTime}{Optional list of per-analysis timings.}

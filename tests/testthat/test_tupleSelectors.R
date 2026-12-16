@@ -600,7 +600,7 @@ test_that("panels read through no handle union their rows", {
     skip_if_not_installed("PlinkMatrix")
     skip_if_not_installed("pgenlibr")
     stem <- test_path("test_data", "test_variants")
-    panel <- readGenotypes(plink1Prefix = stem)
+    panel <- .openPanel(plink1Prefix = stem)
     a <- pecotmr:::.panelSubsetRows(panel, 4:8)
     b <- pecotmr:::.panelSubsetRows(panel, 1:5)
     merged <- pecotmr:::.ldRefMergeViews(
@@ -622,7 +622,7 @@ test_that("panels read through no handle union their rows", {
     # The same panel twice is that panel.
     expect_identical(pecotmr:::.unionPanelRefs(list(a, a), "combineX"), a)
     apart <- pecotmr:::.ldRefMergeViews(
-        pecotmr:::.ldRefDict(list(a, readGenotypes(plink2Prefix = stem))),
+        pecotmr:::.ldRefDict(list(a, .openPanel(plink2Prefix = stem))),
         "combineX"
     )
     expect_length(apart$entries, 2L)
@@ -866,7 +866,7 @@ test_that("binding stores an LdMatrix another part's covers as that one", {
     )
     expect_length(apart$entries, 2L)
     # A panel and a matrix are never views of one source.
-    panel <- readGenotypes(test_path("test_data", "test_variants.bed"))
+    panel <- .openPanel(test_path("test_data", "test_variants.bed"))
     kinds <- pecotmr:::.ldRefMergeViews(
         pecotmr:::.ldRefDict(list(wide, panel)),
         "probe"
@@ -876,7 +876,7 @@ test_that("binding stores an LdMatrix another part's covers as that one", {
 
 test_that("binding stores a mixture another part's covers as that one", {
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(test_path("test_data", "test_variants.bed"))
+    panel <- .openPanel(test_path("test_data", "test_variants.bed"))
     halves <- list(a = panel[, 1:40], b = panel[, 41:100])
     mix <- GenotypeMixture(halves, mixtureWeights = c(0.5, 0.5))
     # Two views that overlap only in part are both held by the whole mixture.

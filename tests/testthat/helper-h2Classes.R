@@ -86,7 +86,7 @@ makeTestLdMatrixBlocks <- function(
 # eigenvalues that the SVD of the panel's factor does not list.
 .h2PanelFixture <- function() {
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(test_path("test_data", "test_variants.bed"))
+    panel <- .openPanel(test_path("test_data", "test_variants.bed"))
     gr <- SummarizedExperiment::rowRanges(panel)
     pos <- GenomicRanges::start(gr)
     cuts <- list(1:60, 61:200, 201:300)

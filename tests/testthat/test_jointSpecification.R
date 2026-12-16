@@ -230,8 +230,7 @@
     QtlDataset(
         studyName = studyName,
         genotypes = .js_makeGenotypeHandle(),
-        phenotypes = phenos,
-        genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+        phenotypes = phenos
     )
 }
 
@@ -1036,8 +1035,7 @@ test_that("fineMappingPipeline(QtlSumStats): composed joint rejects fsusie", {
     QtlDataset(
         studyName = studyName,
         genotypes = .jd_makeHandle(),
-        phenotypes = phen,
-        genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0)
+        phenotypes = phen
     )
 }
 

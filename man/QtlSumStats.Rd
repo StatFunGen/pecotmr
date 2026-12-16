@@ -35,7 +35,7 @@ Same length as \code{study}, \code{context}, and \code{trait}.}
 \code{"hg19"}, \code{"hg38"}). One build per collection.}
 
 \item{ldReference}{The LD reference: a genotype panel (see
-\code{\link{readGenotypes}}), a \code{\link{GenotypeMixture}} or an
+\code{\link{GenotypeFile}}), a \code{\link{GenotypeMixture}} or an
 \code{\link{LdMatrix}}, used for every tuple, or a list with one per
 tuple when they sit on different references. Each distinct reference is
 stored once, and the \code{ldReference} column names each row's.}
@@ -101,7 +101,7 @@ Construct a \code{QtlSumStats} S4 collection from per-tuple
 }
 \examples{
 if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-    panel <- readGenotypes(
+    ref <- GenotypeFile(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )
     gr <- GenomicRanges::GRanges(
@@ -121,7 +121,7 @@ if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
         trait = "g1",
         entry = list(gr),
         genome = "hg38",
-        ldReference = panel
+        ldReference = ref
     )
 }
 }

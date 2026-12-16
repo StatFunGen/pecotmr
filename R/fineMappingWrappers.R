@@ -4013,7 +4013,11 @@ susieRssWeights <- function(
     fitRetention <- arg_match(fitRetention)
     .susieRssExtractWeights(
         fit = susieRssFit,
-        nVariants = .rssVariantCount(stat, ldReference, "susieRssWeights"),
+        nVariants = .rssVariantCount(
+            stat,
+            .ldRefOpen(ldReference),
+            "susieRssWeights"
+        ),
         requiredFields = c("alpha", "mu"),
         token = "susie",
         fitRetention = fitRetention,
@@ -4057,7 +4061,11 @@ susieInfRssWeights <- function(
     fitRetention <- arg_match(fitRetention)
     .susieRssExtractWeights(
         fit = susieInfRssFit,
-        nVariants = .rssVariantCount(stat, ldReference, "susieInfRssWeights"),
+        nVariants = .rssVariantCount(
+            stat,
+            .ldRefOpen(ldReference),
+            "susieInfRssWeights"
+        ),
         requiredFields = c("alpha", "mu", "theta"),
         token = "susieInf",
         fitRetention = fitRetention,
@@ -4101,7 +4109,11 @@ susieAshRssWeights <- function(
     fitRetention <- arg_match(fitRetention)
     .susieRssExtractWeights(
         fit = susieAshRssFit,
-        nVariants = .rssVariantCount(stat, ldReference, "susieAshRssWeights"),
+        nVariants = .rssVariantCount(
+            stat,
+            .ldRefOpen(ldReference),
+            "susieAshRssWeights"
+        ),
         requiredFields = c("alpha", "mu", "theta"),
         token = "susieAsh",
         fitRetention = fitRetention,
@@ -4612,7 +4624,7 @@ mvsusieRssWeights <- function(
     fitRetention <- arg_match(fitRetention)
     .mvsusieRssExtractWeights(
         stat,
-        ldReference,
+        .ldRefOpen(ldReference),
         mvsusieRssFit,
         "mvsusie",
         fitRetention
@@ -4665,7 +4677,7 @@ mvsusieInfRssWeights <- function(
     fitRetention <- arg_match(fitRetention)
     .mvsusieRssExtractWeights(
         stat,
-        ldReference,
+        .ldRefOpen(ldReference),
         mvsusieInfRssFit,
         "mvsusieInf",
         fitRetention
@@ -4718,7 +4730,7 @@ mvsusieAshRssWeights <- function(
     fitRetention <- arg_match(fitRetention)
     .mvsusieRssExtractWeights(
         stat,
-        ldReference,
+        .ldRefOpen(ldReference),
         mvsusieAshRssFit,
         "mvsusieAsh",
         fitRetention

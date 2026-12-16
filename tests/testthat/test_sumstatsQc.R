@@ -353,7 +353,7 @@ test_that("raiss takes an LdMatrix and uses its variants", {
     expect_equal(fromChr, fromLd)
     expect_error(
         raiss(knownZscores = known, genotypes = ld),
-        "must be a genotype panel or a GenotypeMixture"
+        "must be a GenotypeFile, a genotype panel or a GenotypeMixture"
     )
 })
 
@@ -1512,7 +1512,7 @@ test_that("raiss refuses genotypes that are not a panel", {
     data <- generateXTestData(n = 50, p = 20, n_known = 10, seed = 1)
     expect_error(
         raiss(data$ref_panel, data$known_zscores, genotypes = data$X),
-        "`genotypes` must be a genotype panel or a GenotypeMixture"
+        "`genotypes` must be a GenotypeFile, a genotype panel"
     )
 })
 
@@ -1529,7 +1529,7 @@ test_that("raiss imputes from a genotype panel through the SVD route", {
     # formed: the fit is the SVD route's on the same standardized dosages.
     skip_if_not_installed("PlinkMatrix")
     set.seed(11)
-    panel <- readGenotypes(test_path("test_data", "test_variants.bed"))[1:30, ]
+    panel <- .openPanel(test_path("test_data", "test_variants.bed"))[1:30, ]
     ref_panel <- pecotmr:::.refVariantsFromLdRef(panel)
     known <- ref_panel[seq_len(30L) %% 3L != 0L, ]
     known$z <- rnorm(nrow(known))
@@ -6260,7 +6260,7 @@ test_that("QC keeps the variants of an rsID-labelled panel it matched", {
     # The panel was keyed by its labels, which a harmonized id never equals,
     # so QC kept every variant and emptied the panel.
     skip_if_not_installed("PlinkMatrix")
-    panel <- readGenotypes(
+    panel <- .openPanel(
         system.file("extdata", "toy_ref.bed", package = "pecotmr")
     )[1:50, ]
     rr <- SummarizedExperiment::rowRanges(panel)

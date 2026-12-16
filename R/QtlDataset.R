@@ -191,18 +191,10 @@ setClass(
     as.character(c(missingGeno, noContexts))
 }
 
-# TRUE when two GRanges share chrom + start + end.
-# @noRd
-.qtlSameRange <- function(prev, this) {
-    identical(
-        as.character(GenomicRanges::seqnames(prev)),
-        as.character(GenomicRanges::seqnames(this))
-    ) &&
-        GenomicRanges::start(prev) == GenomicRanges::start(this) &&
-        GenomicRanges::end(prev) == GenomicRanges::end(this)
-}
-
 # A trait shared across contexts must have consistent rowRanges everywhere.
+# Every (trait, position) observation, in context order, is compared against
+# the first sighting of its trait: each later one that differs is reported,
+# and a missing trait id is never compared.
 # @noRd
 .qtlValidateTraitPositions <- function(object) {
     pheno <- .qtlPhenotypeList(object)
@@ -211,87 +203,139 @@ setClass(
     if (!allSe) {
         return(character())
     }
-    # Every (trait, range) observation in context order, so each one can be
-    # compared against the first sighting of its trait without a running map.
-    pairs <- .qtlConcat(map(
-        seq_along(pheno),
-        .qtlTraitRangePairs,
-        pheno = pheno
-    ))
-    tids <- map_chr(pairs, "tid")
-    .qtlConcatChr(map(
-        seq_along(pairs),
-        .qtlTraitRangeError,
-        tids = tids,
-        ranges = map(pairs, "range")
+    seen <- .qtlTraitPositionsOf(pheno)
+    first <- match(seen$trait, seen$trait, incomparables = NA)
+    later <- which(first < seq_along(first))
+    moved <- later[.qtlPositionsDiffer(seen[later, ], seen[first[later], ])]
+    as.character(glue(
+        "trait '{seen$trait[moved]}' has inconsistent rowRanges across ",
+        "contexts"
     ))
 }
 
-# Concatenate per-item lists, empty-safe.
+# Every context's trait positions stacked, in context order.
 # @noRd
-.qtlConcat <- function(pieces) {
-    if (length(pieces) == 0L) {
-        return(list())
-    }
-    list_c(pieces)
+.qtlTraitPositionsOf <- function(experiments) {
+    list_rbind(
+        map(experiments, .qtlTraitPositions),
+        ptype = .qtlNoTraitPositions()
+    )
 }
 
+# One context's traits and where each sits, as plain columns in row order;
+# none when its rowRanges and rownames disagree on length. Whole columns are
+# read once per context: a GRanges per trait costs an S4 subset each.
 # @noRd
-.qtlTraitRangePair <- function(i, ids, rr) {
-    list(tid = ids[[i]], range = rr[i])
-}
-
-# One context's (trait, range) observations, or none when the rowRanges and
-# the rownames disagree on length.
-# @noRd
-.qtlTraitRangePairs <- function(ctx, pheno) {
-    se <- pheno[[ctx]]
+.qtlTraitPositions <- function(se) {
     rr <- SummarizedExperiment::rowRanges(se)
     ids <- rownames(se)
-    if (length(rr) != length(ids)) {
-        return(list())
+    if (is.null(rr) || length(rr) != length(ids)) {
+        return(.qtlNoTraitPositions())
     }
-    map(seq_along(ids), .qtlTraitRangePair, ids = ids, rr = rr)
+    tibble(
+        trait = as.character(ids),
+        chrom = as.character(GenomicRanges::seqnames(rr)),
+        start = GenomicRanges::start(rr),
+        end = GenomicRanges::end(rr)
+    )
 }
 
-# Observation `i` disagrees with the first sighting of the same trait. Earlier
-# sightings are the reference, so the first one never reports.
+# A trait-position table with no rows, carrying the column types.
 # @noRd
-.qtlTraitRangeError <- function(i, tids, ranges) {
-    earlier <- which(tids[seq_len(i - 1L)] == tids[[i]])
-    if (length(earlier) == 0L) {
-        return(character(0))
-    }
-    if (.qtlSameRange(ranges[[earlier[[1L]]]], ranges[[i]])) {
-        return(character(0))
-    }
-    glue("trait '{tids[[i]]}' has inconsistent rowRanges across contexts")
+.qtlNoTraitPositions <- function() {
+    tibble(
+        trait = character(),
+        chrom = character(),
+        start = integer(),
+        end = integer()
+    )
+}
+
+# TRUE where two position tables, row for row, place a trait on another
+# chromosome or at another start or end. Strand is not compared.
+# @noRd
+.qtlPositionsDiffer <- function(a, b) {
+    a$chrom != b$chrom | a$start != b$start | a$end != b$end
 }
 
 # =============================================================================
 # QtlDataset constructor and accessors
 # =============================================================================
 
-# Check the constructor's inputs and return the genotype source as given.
-# Every phenotype must be a usable SummarizedExperiment, and the genotype
-# source must be an unsubset panel (or a bare handle) -- see
-# .qtlCheckWholePanel for why the "unsubset" part matters.
+# The genotype experiment of a dataset, once the constructor's inputs are
+# checked. Every phenotype must be a usable SummarizedExperiment, and the
+# genotypes a GenotypeFile, or a panel (or a bare handle), whose panel
+# (.genotypeExperiment()) is the whole of its files' genotypes, real ones,
+# under its files' sample ids -- see .qtlCheckWholePanel and
+# .qtlCheckSampleNames.
 # @noRd
-.qtlValidateInputs <- function(phenotypes, genotypes) {
+.qtlGenotypePanel <- function(phenotypes, genotypes) {
     errors <- .qtlCheckPhenotypeList(phenotypes)
     if (length(errors) > 0L) {
         abort(str_flatten(errors, "\n"))
     }
-    source <- .openGenotypeSource(genotypes)
-    if (is.null(source)) {
+    if (is.null(.openGenotypeSource(genotypes))) {
         abort(glue(
-            "'genotypes' must be a genotype panel from readGenotypes() ",
-            "(got {class(genotypes)[[1L]]})"
+            "'genotypes' must be a GenotypeFile or a genotype panel built ",
+            "from one (got {class(genotypes)[[1L]]})"
         ))
     }
-    .qtlCheckWholePanel(genotypes)
-    .qtlCheckRealGenotypes(genotypes)
-    source
+    panel <- .genotypeExperiment(genotypes)
+    .qtlCheckWholePanel(panel)
+    .qtlCheckRealGenotypes(panel)
+    .qtlCheckSampleNames(panel)
+    panel
+}
+
+# A panel must name its samples by the ids its dosages hold, which are its
+# files' -- in the files' order. One named otherwise has been relabelled,
+# most likely by `colData<-`, which renames the samples to the row names of
+# the table it is given rather than matching the table to them: each
+# column's dosages would then sit under another sample's name, or under a
+# name no file holds. A panel without sample names is refused, as a context
+# without them is.
+# @noRd
+.qtlCheckSampleNames <- function(panel) {
+    ids <- colnames(panel)
+    if (is.null(ids)) {
+        abort(c(
+            "'genotypes' has no sample names.",
+            i = "A genotype panel names its samples, as every context does."
+        ))
+    }
+    held <- .panelDosageSampleIds(panel)
+    if (is.null(held) || identical(ids, held)) {
+        return(invisible(NULL))
+    }
+    problem <- if (setequal(ids, held)) {
+        "names its samples in another order than its genotype files hold them"
+    } else {
+        "names samples by other ids than its genotype files hold"
+    }
+    abort(c(
+        glue("'genotypes' {problem}."),
+        i = str_c(
+            "`colData<-` renames samples to the row names of its table ",
+            "rather than matching the table to them; give the covariates ",
+            "to SummarizedExperiment(colData = ), which checks them against ",
+            "the samples."
+        )
+    ))
+}
+
+# The sample ids a panel's dosage assay holds itself, whatever its colData
+# names them now; NULL when it has no dosage assay or holds its dosages
+# without column names.
+# @noRd
+.panelDosageSampleIds <- function(panel) {
+    if (!.hasDosageAssay(panel)) {
+        return(NULL)
+    }
+    colnames(SummarizedExperiment::assay(
+        panel,
+        "dosage",
+        withDimnames = FALSE
+    ))
 }
 
 # A stochastic LD sketch is a panel whose columns are pseudo-samples
@@ -313,12 +357,9 @@ setClass(
 # afterwards (x[i, j, ]), so what it holds is not decided by which panel
 # happened to be passed.
 # @noRd
-.qtlCheckWholePanel <- function(genotypes) {
-    if (!methods::is(genotypes, "RangedSummarizedExperiment")) {
-        return(invisible(NULL))
-    }
-    full <- .panelFullDims(genotypes)
-    got <- c(nrow(genotypes), ncol(genotypes))
+.qtlCheckWholePanel <- function(panel) {
+    full <- .panelFullDims(panel)
+    got <- c(nrow(panel), ncol(panel))
     if (identical(as.integer(got), as.integer(full))) {
         return(invisible(NULL))
     }
@@ -331,21 +372,28 @@ setClass(
 
 #' @title Create a QtlDataset Object
 #' @description Construct a \code{QtlDataset}: one study's individual-level
-#'   QTL data as a \code{MultiAssayExperiment}. The genotype handle becomes a
-#'   \code{genotype} experiment whose dosage assay reads lazily through it,
-#'   and each named phenotype \code{SummarizedExperiment} becomes one
-#'   context experiment. The \code{sampleMap} is derived from the column
-#'   names actually present in each, so contexts observing different sample
-#'   subsets are recorded rather than assumed away.
+#'   QTL data as a \code{MultiAssayExperiment}. The genotype panel becomes a
+#'   \code{genotype} experiment whose dosage assay reads lazily from the
+#'   genotype files, and each named phenotype \code{SummarizedExperiment}
+#'   becomes one context experiment. The \code{sampleMap} is derived from the
+#'   column names actually present in each, so contexts observing different
+#'   sample subsets are recorded rather than assumed away.
 #' @param studyName Character (length 1). Study identifier.
-#' @param genotypes A genotype panel (see \code{\link{readGenotypes}}).
+#' @param genotypes The genotypes: a genotype panel, a
+#'   \code{RangedSummarizedExperiment} of variants x samples built from a
+#'   \code{\link{GenotypeFile}}'s parts, whose \code{colData} carries the
+#'   genotype-derived covariates (e.g. ancestry PCs), one row per sample, as
+#'   each phenotype's \code{colData} carries its context's; or the
+#'   \code{GenotypeFile} itself, for genotypes without covariates. Give the
+#'   covariates to \code{SummarizedExperiment::SummarizedExperiment(colData
+#'   = )}, which checks their row names against the samples:
+#'   \code{colData<-} does not, and renames the samples instead, so a panel
+#'   whose samples are not named as its files name them is an error. The
+#'   whole panel is passed: subset the dataset afterwards.
 #' @param phenotypes Named list of \code{SummarizedExperiment} objects, keyed by
 #'   context. Each SE must have \code{rowRanges} carrying trait positions and
 #'   \code{colData} carrying per-context phenotype covariates. The name
 #'   \code{"genotype"} is reserved.
-#' @param genotypeCovariates Numeric matrix of genotype-derived covariates
-#'   (e.g., ancestry PCs); rows are samples. Becomes the \code{colData} of the
-#'   genotype experiment.
 #' @param dataType Optional molecular type of each context (\code{"expression"},
 #'   \code{"splicing"}, \code{"methylation"}): free text, one value for every
 #'   context or a vector named by context. It cannot be derived, the phenotypes
@@ -371,8 +419,18 @@ setClass(
 #' @return A \code{QtlDataset} object.
 #' @examples
 #' if (requireNamespace("PlinkMatrix", quietly = TRUE)) {
-#'     panel <- readGenotypes(
+#'     gf <- GenotypeFile(
 #'         system.file("extdata", "toy_ref.bed", package = "pecotmr")
+#'     )
+#'     # Genotype covariates, one row per sample, named by its id.
+#'     pcs <- S4Vectors::DataFrame(
+#'         PC1 = rnorm(ncol(gf)),
+#'         row.names = colnames(gf)
+#'     )
+#'     genotypes <- SummarizedExperiment::SummarizedExperiment(
+#'         assays = list(dosage = DelayedArray::DelayedArray(gf)),
+#'         rowRanges = SummarizedExperiment::rowRanges(gf),
+#'         colData = pcs
 #'     )
 #'     rng <- GenomicRanges::GRanges(
 #'         "chr22",
@@ -382,16 +440,16 @@ setClass(
 #'     se <- SummarizedExperiment::SummarizedExperiment(
 #'         assays = list(
 #'             expression = matrix(
-#'                 rnorm(ncol(panel)),
+#'                 rnorm(ncol(gf)),
 #'                 1,
-#'                 dimnames = list("ENSG1", colnames(panel))
+#'                 dimnames = list("ENSG1", colnames(gf))
 #'             )
 #'         ),
 #'         rowRanges = rng
 #'     )
 #'     QtlDataset(
 #'         studyName = "s1",
-#'         genotypes = panel,
+#'         genotypes = genotypes,
 #'         phenotypes = list(brain = se),
 #'         dataType = "expression"
 #'     )
@@ -401,25 +459,21 @@ QtlDataset <- function(
     studyName,
     genotypes,
     phenotypes,
-    genotypeCovariates = matrix(numeric(0), nrow = 0, ncol = 0),
     dataType = NULL,
     genome = NULL
 ) {
-    handle <- .qtlValidateInputs(phenotypes, genotypes)
+    panel <- .qtlGenotypePanel(phenotypes, genotypes)
     # Every experiment's rowRanges in UCSC style, and the genotypes' alleles
     # in upper case, so the dataset's traits and variants meet every other
     # range pecotmr holds exactly.
-    experiments <- map(
+    canon <- map(
         c(
-            set_names(
-                list(.genotypeExperiment(genotypes, genotypeCovariates)),
-                .QTL_GENO_EXPERIMENT
-            ),
+            set_names(list(panel), .QTL_GENO_EXPERIMENT),
             .qtlWithDataTypes(as.list(phenotypes), dataType)
         ),
         .canonExperiment
     )
-    experiments <- .qtlWithGenome(experiments, genome)
+    experiments <- .qtlWithGenome(canon, genome)
     mae <- MultiAssayExperiment::MultiAssayExperiment(
         experiments = experiments,
         colData = .qtlPrimaryColData(experiments),
@@ -592,19 +646,19 @@ setMethod("longForm", "QtlDataset", function(object, ..., genotype = FALSE) {
     x[, which(is_in(ids, as.character(keepSamples))), ]
 }
 
-# Replace the genotype handle by rebuilding the genotype experiment around
-# it. The handle lives in exactly one place -- the assay's seed -- so there
-# is no second copy to keep in step; genotypeHandle() reads it back.
+# Replace the genotype experiment by `panel`, a panel brought up to date
+# (.updatePanel()) that keeps the genotype covariates as its colData. The
+# handle lives in exactly one place -- the assay's seed -- so there is no
+# second copy to keep in step; genotypeHandle() reads it back.
 # @noRd
-.qtlWithGenotypeHandle <- function(x, handle) {
+.qtlWithGenotypePanel <- function(x, panel) {
     exps <- MultiAssayExperiment::experiments(x)
-    gCov <- .qtlColDataMatrix(exps[[.QTL_GENO_EXPERIMENT]])
-    withHandle <- `[[<-`(
+    withPanel <- `[[<-`(
         exps,
         .QTL_GENO_EXPERIMENT,
-        value = .genotypeExperiment(handle, gCov)
+        value = panel
     )
-    rebuilt <- MultiAssayExperiment::`experiments<-`(x, value = withHandle)
+    rebuilt <- MultiAssayExperiment::`experiments<-`(x, value = withPanel)
     validObject(rebuilt)
     rebuilt
 }
@@ -3359,7 +3413,7 @@ setMethod("updateObject", "QtlDataset", function(object, ..., verbose = FALSE) {
     if (identical(updated, panel)) {
         return(x)
     }
-    .qtlWithGenotypeHandle(x, updated)
+    .qtlWithGenotypePanel(x, updated)
 }
 
 #' @rdname GenotypeFilterParam
