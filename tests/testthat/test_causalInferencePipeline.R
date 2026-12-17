@@ -944,8 +944,14 @@ test_that("the CV metric check reads only the requested methods", {
         zero = FALSE,
         cvNames = list("rsq", "adj_rsq")
     )
+    # Only lasso records `metric`. No cell records a p-value metric, so the
+    # p-value gate is off.
     pick <- function(methods) {
-        choice <- WeightSelectionParam(methods = methods, cutoff = 0.01)
+        choice <- WeightSelectionParam(
+            methods = methods,
+            metric = "rsq",
+            pvalCutoff = Inf
+        )
         pecotmr:::.selectWeightCells(cells, choice, "f()")
     }
     expect_equal(pick("lasso")$method, "lasso")
