@@ -5359,8 +5359,11 @@ setMethod(
 #' The stacked regression solves:
 #' \deqn{\min_{\zeta} \|y - P\zeta\|^2 \quad \text{s.t.} \quad
 #'   \zeta_k \geq 0,\ \sum_k \zeta_k = 1}
-#' where P is the \eqn{n \times K} matrix of out-of-fold predictions from K
-#' methods. Four solver backends are available: \code{"quadprog"} enforces
+#' where \eqn{P} contains the out-of-fold predictions from the \eqn{K} methods.
+#' Each fit centers \eqn{y} and each column of \eqn{P} on its training samples
+#' only. This accounts for an intercept when estimating the coefficients.
+#' The returned predictions are weighted genetic scores without the intercept.
+#' \code{"quadprog"} enforces
 #' both constraints during optimization; \code{"nnls"}, \code{"lbfgsb"}, and
 #' \code{"glmnet"} enforce non-negativity only, then normalize coefficients
 #' to sum to 1. The \code{"glmnet"} solver additionally applies
@@ -6021,6 +6024,10 @@ ensembleWeights <- function(
 # Dispatch the valid-method coefficient solve to the chosen solver.
 # @noRd
 .ensembleSolveValid <- function(Pvalid, yObs, solver, alpha) {
+    # Fit an intercept using only the training rows for this solve.
+    # The held-out predictions remain weighted genetic scores.
+    Pvalid <- scale(Pvalid, scale = FALSE)
+    yObs <- yObs - mean(yObs)
     Kvalid <- ncol(Pvalid)
     switch(
         solver,

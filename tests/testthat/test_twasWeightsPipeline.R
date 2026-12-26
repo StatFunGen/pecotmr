@@ -2146,7 +2146,11 @@ test_that("ensembleWeights cross-validates the ensemble by cross-fitting", {
         cv$samplePartition$Sample
     )] ==
         1L
-    zeta <- .solveEnsembleQuadprog(P[!held, ], y[!held], 3L)
+    zeta <- .solveEnsembleQuadprog(
+        scale(P[!held, ], scale = FALSE),
+        y[!held] - mean(y[!held]),
+        3L
+    )
     expect_equal(unname(res$predictions[held]), drop(P[held, ] %*% zeta))
     # ... so it is not the full-data fit scored on its own samples.
     expect_false(isTRUE(all.equal(
@@ -2156,6 +2160,15 @@ test_that("ensembleWeights cross-validates the ensemble by cross-fitting", {
     expect_equal(res$metrics[["rsq"]], cor(res$predictions, y)^2)
     # An unnamed Y is placed by the predictions' own sample names.
     expect_equal(ensembleWeights(cv, Y = cv$.y)$predictions, res$predictions)
+})
+
+test_that("ensemble weights and cross-fit scores ignore the outcome mean", {
+    cv <- makeCvResult(n = 200, K = 3, seed = 5)
+    fit <- ensembleWeights(cv, cv$.y)
+    shifted <- ensembleWeights(cv, cv$.y + 100)
+    expect_equal(shifted$methodCoef, fit$methodCoef)
+    expect_equal(shifted$predictions, fit$predictions)
+    expect_equal(shifted$metrics[["rsq"]], fit$metrics[["rsq"]])
 })
 
 test_that("a cross-fit fold with one varying method gives it full weight", {
