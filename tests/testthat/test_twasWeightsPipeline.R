@@ -2138,63 +2138,44 @@ test_that("ensembleWeights omits ensemble_performance (in-sample R^2)", {
     expect_false("ensemble_performance" %in% names(res))
 })
 
-test_that("ensembleWeights cross-validates the ensemble by cross-fitting", {
-    cv <- makeCvResult(n = 200, K = 3, seed = 5)
-    samples <- rownames(cv$prediction[[1L]])
-    y <- set_names(cv$.y, samples)
-    res <- ensembleWeights(cv, Y = y)
-    expect_named(
-        res$metrics,
-        c("corr", "rsq", "adj_rsq", "pval", "RMSE", "MAE")
+test_that("TWAS reuses nested SuSiE predictions, including the inner folds", {
+    local_mocked_bindings(.handleDosage = .tp_mockExtractor(), .package = "pecotmr")
+    qd <- .tp_makeQtlDataset(traits = "ENSG_A")
+    cv <- CrossValidationParam(folds = 3, nested = TRUE, fitFullData = FALSE)
+    methods <- c("susie", "susieInf")
+    fm <- fineMappingPipeline(
+        qd, methods = methods, crossValidationParam = cv,
+        cisWindow = 1000L, seed = 1L, verbose = 0
     )
-    expect_named(res$predictions, samples)
-    # Fold 1 is predicted with coefficients fit on the other folds alone...
-    P <- exec(cbind, !!!map(cv$prediction, as.numeric))
-    held <- cv$samplePartition$Fold[match(
-        samples,
-        cv$samplePartition$Sample
-    )] ==
-        1L
-    zeta <- .solveEnsembleQuadprog(
-        scale(P[!held, ], scale = FALSE),
-        y[!held] - mean(y[!held]),
-        3L
+    local_mocked_bindings(
+        .cvRunFold = function(...) stop("unexpected refit"),
+        .package = "pecotmr"
     )
-    expect_equal(unname(res$predictions[held]), drop(P[held, ] %*% zeta))
-    # ... so it is not the full-data fit scored on its own samples.
-    expect_false(isTRUE(all.equal(
-        unname(res$predictions),
-        drop(P %*% res$methodCoef)
-    )))
-    expect_equal(res$metrics[["rsq"]], cor(res$predictions, y)^2)
-    # An unnamed Y is placed by the predictions' own sample names.
-    expect_equal(ensembleWeights(cv, Y = cv$.y)$predictions, res$predictions)
+    tw <- twasWeightsPipeline(
+        qd, methods = methods, fineMappingResult = fm,
+        crossValidationParam = cv, cisWindow = 1000L,
+        ensembleParam = EnsembleParam(enabled = TRUE, r2Threshold = 0),
+        seed = 1L, verbose = 0
+    )
+    get_cv <- function(m) {
+        cvResult(twasWeights(
+            tw, m, studyName = "study1", context = "brain", trait = "ENSG_A"
+        ))
+    }
+    for (m in methods) expect_length(get_cv(m)$inner, 3 * 40)
+    pred <- get_cv("ensemble")$predictions
+    expect_length(pred, 40L)
+    expect_true(all(is.finite(pred)))
 })
 
-test_that("ensemble weights and cross-fit scores ignore the outcome mean", {
+test_that("ensembleWeights trains on OOF scores without reporting a CV score", {
     cv <- makeCvResult(n = 200, K = 3, seed = 5)
     fit <- ensembleWeights(cv, cv$.y)
+    expect_equal(sum(fit$methodCoef), 1)
+    expect_null(fit$predictions)
+    expect_null(fit$metrics)
     shifted <- ensembleWeights(cv, cv$.y + 100)
     expect_equal(shifted$methodCoef, fit$methodCoef)
-    expect_equal(shifted$predictions, fit$predictions)
-    expect_equal(shifted$metrics[["rsq"]], fit$metrics[["rsq"]])
-})
-
-test_that("a cross-fit fold with one varying method gives it full weight", {
-    # As the full-data fit does, without repeating its message per fold.
-    P <- cbind(a = c(1, 2, 3, 4), b = rep(0, 4L))
-    expect_equal(.ensembleTrainZeta(P, c(1, 2, 3, 4), "quadprog", 1), c(1, 0))
-})
-
-test_that("ensembleWeights reports no ensemble CV without the folds", {
-    cv <- makeCvResult(n = 100, K = 3, seed = 6)
-    y <- set_names(cv$.y, rownames(cv$prediction[[1L]]))
-    unfolded <- ensembleWeights(list(prediction = cv$prediction), Y = y)
-    expect_null(unfolded$predictions)
-    expect_null(unfolded$metrics)
-    # Nor when a sample has no fold.
-    partial <- list_assign(cv, samplePartition = cv$samplePartition[-1L, ])
-    expect_null(ensembleWeights(partial, Y = y)$predictions)
 })
 
 test_that("ensembleWeights: per-method R^2 values lie between 0 and 1", {
@@ -2246,6 +2227,16 @@ test_that("ensembleWeights: aligns a Y vector or matrix by sample name", {
             info = shape
         )
     }
+})
+
+test_that("ensembleWeights keeps data frame row names and checks matrix rows", {
+    y <- data.frame(y = c(3, 5, 1, 4, 2))
+    ids <- rev(rownames(y))
+    a <- matrix(y[ids, 1], dimnames = list(ids, NULL))
+    cv <- list(prediction = list(a = a, b = a + seq_along(ids)))
+    expect_equal(ensembleWeights(cv, y)$methodPerformance[["a"]], 1)
+    cv$prediction$b <- a[-1L, , drop = FALSE]
+    expect_error(ensembleWeights(cv, y), "subscript out of bounds")
 })
 
 test_that("ensembleWeights: errors when no common sample names", {
@@ -5286,7 +5277,7 @@ test_that("the ensemble across studies stacks each study's own fits", {
             c("study1/lasso", "study1/enet", "study2/lasso", "study2/enet")
         )
         expect_equal(sum(cv$methodCoef), 1)
-        expect_true(is.finite(cv$metrics[["rsq"]]))
+        expect_null(cv$metrics)
     }
     coupled <- run(c(0.1, 1))
     joint <- which(!is.na(coupled$jointStudies) & coupled$study == "study1")

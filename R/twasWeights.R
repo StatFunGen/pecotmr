@@ -3119,13 +3119,14 @@ twasWeightsCv <- function(
     samplePartitions,
     weightMethods,
     maxNumVariants,
-    variantsToKeep,
+    variantsToKeep = NULL,
     BPPARAM,
     verbose,
     fitRetention,
     seed,
     dataDrivenPriorMatricesCv,
-    foldWeights
+    foldWeights = NULL,
+    nested = NULL
 ) {
     weightMethods <- .twasCvResolveMethods(
         weightMethods,
@@ -3140,6 +3141,7 @@ twasWeightsCv <- function(
     res <- .crossValidateWeights(
         X,
         Y,
+        nested = nested,
         fold = fold,
         samplePartitions = samplePartitions,
         fitFold = if (noMethods) .cvNoopFitFold else .weightFitFold,

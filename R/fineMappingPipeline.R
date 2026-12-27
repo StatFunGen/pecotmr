@@ -869,9 +869,13 @@ setGeneric("fineMappingPipeline", function(data, ...) {
         .fmrRowHasFit,
         fineMappingResult = fineMappingResult
     )
-    hasCv <- map_lgl(rows, .fmrRowHasCv, fineMappingResult = fineMappingResult)
-    usable <- (hasFit | !isTRUE(cvCfg$fitFullData)) &
-        (hasCv | !.cvEnabled(cvCfg))
+    usable <- hasFit | !isTRUE(cvCfg$fitFullData)
+    if (.cvEnabled(cvCfg)) {
+        usable <- usable & map_lgl(rows, function(i) {
+            cv <- .twasRowCvResult(i, fineMappingResult)
+            .cvMatches(cv, cvCfg)
+        })
+    }
     if (!is.null(standardized) && !is.null(fineMappingResult$standardized)) {
         usable <- usable & fineMappingResult$standardized %in% standardized
     }
@@ -2478,7 +2482,8 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
     mvPrior = NULL,
     mvPriorCv = NULL,
     BPPARAM = SerialParam(),
-    seed = NULL
+    seed = NULL,
+    nested = NULL
 ) {
     if (length(tokens) == 0L) {
         return(NULL)
@@ -2506,7 +2511,8 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
         BPPARAM = BPPARAM,
         verbose = verbose,
         seed = seed,
-        keepFoldWeights = TRUE
+        keepFoldWeights = is.null(nested),
+        nested = nested
     )
     .fmCvResult(res, colnames(X))
 }
@@ -2518,13 +2524,15 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
 # aligns every fold's weights to.
 # @noRd
 .fmCvResult <- function(res, variantIds) {
-    list(
+    out <- list(
         samplePartition = res$samplePartition,
         prediction = res$prediction,
         performance = res$performance,
         foldWeights = res$foldWeights,
         variantIds = variantIds
     )
+    out$inner <- res$inner
+    out
 }
 
 # Slice a full .fmWeightsCv() result down to one method's payload, keeping
@@ -2540,12 +2548,14 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
     if (!is_in(pk, names(cv$prediction))) {
         return(NULL)
     }
-    list(
+    out <- list(
         samplePartition = cv$samplePartition,
         prediction = cv$prediction[pk],
         performance = cv$performance[mk],
         foldWeights = .fmSliceFoldWeights(cv, key)
     )
+    out$inner <- cv$inner[pk]
+    out
 }
 
 # One method's fold weights: a variants x folds matrix on the variants the
@@ -2621,7 +2631,8 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
     label,
     afVec,
     cfg,
-    region = NULL
+    region = NULL,
+    raw = NULL
 ) {
     .fmFitXBlock(
         X,
@@ -2632,6 +2643,7 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
         cfg$verbose,
         ctx,
         label,
+        nested = .cvNestedData(cfg$crossValidationParam, X, ctx, label, raw),
         cvFolds = cfg$crossValidationParam$folds,
         cvBpparam = cfg$crossValidationParam$BPPARAM,
         samplePartition = cfg$crossValidationParam$samplePartition,
@@ -2668,6 +2680,7 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
         plan$tid,
         block$af,
         cfg,
+        raw = block$raw,
         region = .fmBlockWindow(rg, plan$ctx, plan$tid, cfg)
     )
 }
@@ -3020,6 +3033,14 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
     completeSamples = FALSE
 ) {
     cvCfg <- .cvResolve(crossValidationParam)
+    if (cvCfg$nested) {
+        if (!is.null(screen) || !is.null(mrmashPrior) ||
+            identical(phenotypeFilter$outlierAction, "drop")) {
+            abort("Nested CV requires unscreened traits and fold-independent priors.")
+        }
+        cvCfg$data <- data
+        cvCfg$residualizationParam <- residualizationParam
+    }
     list(
         data = data,
         genotypeFilter = genotypeFilter,
@@ -3131,7 +3152,8 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
         cfg$data,
         cfg$genotypeFilter,
         cfg$residualizationParam,
-        withAf = TRUE
+        withAf = TRUE,
+        nested = cfg$crossValidationParam$nested
     )
     if (is.null(jointResult)) {
         abort(glue(
@@ -3371,7 +3393,8 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
         cfg$data,
         cfg$genotypeFilter,
         cfg$residualizationParam,
-        withAf = TRUE
+        withAf = TRUE,
+        nested = cfg$crossValidationParam$nested
     )
 }
 
@@ -3428,6 +3451,9 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
 ) {
     fitRetention <- arg_match(fitRetention)
     assertFlag(completeSamples)
+    if (isTRUE(crossValidationParam$nested) && usePCA) {
+        abort("Nested CV cannot use full-sample expression PCs as outcomes.")
+    }
     phenotypeFilter <- .fmResolvePhenotypeFilter(phenotypeFilterParam)
     build <- .inputsBuild(
         list(data, region, fineMappingResult),
@@ -3812,6 +3838,9 @@ setMethod(
 ) {
     fitRetention <- arg_match(fitRetention)
     assertFlag(completeSamples)
+    if (isTRUE(crossValidationParam$nested)) {
+        abort("Run nested CV on one QtlDataset at a time.")
+    }
     # Resolved once here so a bad choice fails before any study runs; the
     # record carries the bundle itself, as each component resolves its own.
     .fmResolvePhenotypeFilter(phenotypeFilterParam)

@@ -65,7 +65,11 @@ Whether and how \code{\link{twasWeightsPipeline}} stacks its
 
   \code{enabled} defaults to \code{FALSE} because
   \code{\link{CrossValidationParam}} defaults to no folds. To get an
-  ensemble on individual-level data, ask for both.
+  ensemble on individual-level data, ask for both. To evaluate it, set
+  \code{nested = TRUE} in \code{\link{CrossValidationParam}}. Each outer
+  fold uses only its own training samples to select methods and fit the
+  stack. Fewer than two qualifying methods leave that fold's predictions
+  missing. Only complete predictions receive ensemble metrics.
 
   Summary statistics have no samples to hold out, so there each method is
   refit on training parts of the statistics drawn from the LD, and scored

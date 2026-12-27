@@ -1461,7 +1461,8 @@ setMethod("traitPosition", "QtlDataset", function(x, trait = NULL) {
     dataset,
     filter,
     residualizationParam = NULL,
-    withAf = FALSE
+    withAf = FALSE,
+    nested = FALSE
 ) {
     leaves <- .qtlWorkLeaves(work)
     leafOf <- rep(seq_along(leaves), map_int(leaves, .qtlWorkItemCount))
@@ -1472,6 +1473,7 @@ setMethod("traitPosition", "QtlDataset", function(x, trait = NULL) {
         filter = filter,
         residualizationParam = residualizationParam,
         withAf = withAf,
+        nested = nested,
         leaves = leaves
     )
     at <- .qtlWindowGroups(map(specs, "window"))
@@ -1632,7 +1634,8 @@ setMethod("traitPosition", "QtlDataset", function(x, trait = NULL) {
 # The residualized genotypes of a spec, with their allele frequencies when the
 # run reports them, and for each of its sets of conditions' samples the
 # variants that pass the filter on every one of them (`passing`, keyed by
-# .qtlConditionKey()); all come from `read`, which nothing here keeps.
+# .qtlConditionKey()). Nested CV also needs the unadjusted dosage from
+# the same read to impute and adjust within each split.
 # @noRd
 .qtlFitBlock <- function(spec, run, read) {
     if (is.null(spec)) {
@@ -1649,6 +1652,7 @@ setMethod("traitPosition", "QtlDataset", function(x, trait = NULL) {
     )
     list(
         X = X,
+        raw = if (isTRUE(run$nested)) read$dosage,
         af = if (run$withAf) {
             .fmAfForX(
                 run$dataset,
@@ -1705,6 +1709,7 @@ setMethod("traitPosition", "QtlDataset", function(x, trait = NULL) {
     }
     list(
         X = block$X[, kept, drop = FALSE],
+        raw = block$raw,
         af = block$af[kept],
         window = spec$window
     )
@@ -2686,7 +2691,7 @@ setMethod("phenotypeCovariates", "QtlDataset", function(x, context) {
 #     response matrix (G or Y) to the retained samples.
 # Returns the cleaned matrix (fewer rows possible under "drop"), or `C`
 # unchanged when it is NULL or already NA-free.
-.qtlHandleCovariateNa <- function(C, action = c("impute", "drop")) {
+.qtlHandleCovariateNa <- function(C, action = c("impute", "drop"), train = TRUE) {
     action <- arg_match(action)
     if (is.null(C) || !anyNA(C)) {
         return(C)
@@ -2697,7 +2702,7 @@ setMethod("phenotypeCovariates", "QtlDataset", function(x, context) {
     }
     naMask <- is.na(C)
     # colMeans of an all-NA column is NaN, which is the non-finite `else 0`.
-    means <- colMeans(C, na.rm = TRUE)
+    means <- colMeans(C[train, , drop = FALSE], na.rm = TRUE)
     filled <- if_else(is.finite(means), means, 0)
     replace(C, naMask, filled[col(C)[naMask]])
 }
@@ -2959,6 +2964,7 @@ setMethod(
         includePheno = settings$includePheno,
         includeGeno = settings$includeGeno
     )
+    if (is.null(settings$naAction)) return(design)
     .qtlHandleCovariateNa(design, settings$naAction)
 }
 
@@ -2974,8 +2980,9 @@ setMethod(
 # are resolved once for every context, so a list keyed by all of them serves
 # each.
 # @noRd
-.qtlPhenoDesigns <- function(x, contexts, residualizationParam) {
+.qtlPhenoDesigns <- function(x, contexts, residualizationParam, defer = FALSE) {
     settings <- .qtlDesignSettings(x, contexts, residualizationParam)
+    if (defer) settings$naAction <- NULL
     if (identical(.qtlCovariateScope(residualizationParam), "union")) {
         design <- .qtlDesignOf(contexts, x, settings)
         return(set_names(rep(list(design), length(contexts)), contexts))
@@ -2991,8 +2998,9 @@ setMethod(
 # (.qtlSharedCovariates()), which for one context is all of its own; under
 # the "union" scope, the design of them all.
 # @noRd
-.qtlGenoDesign <- function(x, contexts, residualizationParam) {
+.qtlGenoDesign <- function(x, contexts, residualizationParam, defer = FALSE) {
     settings <- .qtlDesignSettings(x, contexts, residualizationParam)
+    if (defer) settings$naAction <- NULL
     if (identical(.qtlCovariateScope(residualizationParam), "union")) {
         return(.qtlDesignOf(contexts, x, settings))
     }

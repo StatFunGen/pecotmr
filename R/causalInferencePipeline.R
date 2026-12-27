@@ -889,9 +889,10 @@ causalInferencePipeline <- function(
 #' @importFrom rlang try_fetch
 .weightCvMetrics <- function(part) {
     cv <- try_fetch(cvResult(part), error = function(cnd) NULL)
-    .cvMetricsVector(
-        if (is.list(cv) && !is.null(cv[["metrics"]])) cv[["metrics"]] else cv
-    )
+    if (is.list(cv) && ("metrics" %in% names(cv) || !is.null(cv$methodCoef))) {
+        cv <- cv[["metrics"]]
+    }
+    .cvMetricsVector(cv)
 }
 
 # The first of the CV metrics `which` that `metrics` (.weightCvMetrics())

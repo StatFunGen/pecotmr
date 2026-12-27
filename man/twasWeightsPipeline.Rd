@@ -317,7 +317,7 @@ holds per-fold priors alone is an error there.}
 
 \item{crossValidationParam}{Cross-validation settings, built with
   \code{\link{CrossValidationParam}}: \code{folds} (default \code{0}, no
-  CV), \code{threads}, \code{samplePartition}, \code{maxVariants} (cap
+  CV), \code{BPPARAM}, \code{samplePartition}, \code{maxVariants} (cap
   on the CV design matrix), \code{weightMethods} (which methods to
   cross-validate; unset means every method with non-zero weights) and
   \code{fitFullData} (\code{FALSE} keeps only the cross-validation
@@ -337,8 +337,9 @@ holds per-fold priors alone is an error there.}
 and \code{transferScale}. On individual-level data stacking reads
 out-of-fold predictions, so \code{enabled = TRUE} requires
 \code{crossValidationParam} with \code{folds >= 2} and is an error
-otherwise --- it previously returned a result quietly missing its
-ensemble row. On summary statistics it reads held-out splits of the
+otherwise. To score a within-study ensemble, set \code{nested = TRUE}
+in \code{CrossValidationParam} for both pipelines.
+On summary statistics it reads held-out splits of the
 statistics instead. With \code{acrossStudies = TRUE} and a
 \code{"study"} \code{jointSpecification}, each study's ensemble also
 stacks the other studies' fits, as MAGEPRO and LEOPARD combine

@@ -44,6 +44,106 @@ mkXY <- function(n = 30, p = 6, k = 1, seed = 1) {
     list(X = X, Y = Y)
 }
 
+test_that("each pair is fit once and matches explicit nested CV", {
+    expect_error(CrossValidationParam(2, nested = TRUE), "three folds")
+    xy <- mkXY(n = 60)
+    X <- xy$X
+    y <- xy$Y[, 1]
+    sp <- data.frame(Sample = names(y), Fold = rep(1:5, 12))
+    calls <- 0L
+    fit <- function(Xtr, Ytr, ...) {
+        calls <<- calls + 1L
+        w <- crossprod(Xtr, Ytr) / nrow(Xtr)
+        list(weights = list(a = w, b = w / 2))
+    }
+    run <- function(y, drop = FALSE) {
+        d <- list(Y = as.matrix(y), pheno = list(NULL), scale = FALSE)
+        res <- cv(X, d$Y, 5, sp, fit, nested = d, verbose = 0)
+        coll <- list(
+            partition = sp,
+            preds = res$prediction,
+            inner = map(res$inner, function(m) m[, 1])
+        )
+        # A constant inner prediction disqualifies method b for fold 2 only.
+        if (drop) coll$inner$b_predicted[length(y) + seq_along(y)] <- 0
+        pecotmr:::.ensembleNestedCv(coll, d, 0, "quadprog", 1)
+    }
+    pred <- run(y)
+    expect_equal(calls, 5 + choose(5, 2))
+
+    # Reference: refit the 20 ordered inner splits, without sharing.
+    score <- function(train, test) {
+        xc <- sweep(X, 2, colMeans(X[train, ]))
+        w <- crossprod(xc[train, ], y[train] - mean(y[train])) / sum(train)
+        a <- drop(xc[test, ] %*% w)
+        cbind(a, a / 2)
+    }
+    for (i in 1:5) {
+        train <- sp$Fold != i
+        P <- matrix(NA_real_, length(y), 2)
+        for (j in setdiff(1:5, i)) {
+            test <- sp$Fold == j
+            P[test, ] <- score(train & !test, test)
+        }
+        z <- .ensembleSolveValid(P[train, ], y[train], "quadprog", 1)
+        expect_equal(unname(pred[!train]), unname(drop(score(train, !train) %*% z)))
+    }
+    held <- sp$Fold == 5
+    shuffled <- run(replace(y, held, rev(y[held])))
+    expect_identical(pred[held], shuffled[held])
+    expect_false(isTRUE(all.equal(pred[!held], shuffled[!held])))
+    partial <- run(y, drop = TRUE)
+    expect_identical(unname(is.na(partial)), sp$Fold == 2)
+    expect_identical(partial[held], pred[held])
+})
+
+test_that("a failed final screen preserves independent outer predictions", {
+    xy <- mkXY()
+    y <- xy$Y[, 1L]
+    sp <- data.frame(Sample = names(y), Fold = rep(1:5, 6))
+    entry <- function() {
+        p <- sample(y)
+        names(p) <- names(y)
+        inner <- map(1:5, function(i) replace(y, sp$Fold == i, NA_real_))
+        list(TwasWeightsRow("chr1:1:A:G", 0.1, cvResult = list(
+            samplePartition = sp, predictions = p, inner = unlist(inner),
+            metrics = c(rsq = 0)
+        )))
+    }
+    rows <- list(a = entry(), b = entry())
+    result <- pecotmr:::.twasEnsembleCondition(
+        1L, rows, names(rows), xy$Y, 0.01, "quadprog", 1, FALSE, list(),
+        nested = list(Y = xy$Y, pheno = list(NULL))
+    )
+    expect_null(weights(result))
+    expect_length(cvResult(result)$predictions, length(y))
+})
+
+test_that("nested CV estimates nuisance parameters on training rows", {
+    xy <- mkXY()
+    C <- xy$X[, 1:2]
+    train <- seq_len(nrow(C)) > 6
+    C[!train, 1] <- NA
+    C[, 2] <- as.numeric(!train)
+    adjust <- function(C) pecotmr:::.cvAdjust(xy$Y, C, train, center = FALSE)
+    # Missing values use the training mean. The second column is constant
+    # in training and cannot contribute an estimated slope.
+    expect_equal(adjust(C)[!train, ], xy$Y[!train, ])
+    expect_equal(adjust(C + 100), adjust(C))
+    X <- xy$X
+    X[c(1, 7), 1] <- NA
+    imputed <- pecotmr:::.qtlHandleCovariateNa(X, train = train)
+    expect_equal(unname(imputed[1, 1]), mean(X[train, 1], na.rm = TRUE))
+})
+
+test_that("nested CV checks fold assignments before pooling methods", {
+    sp <- data.frame(Sample = letters[1:6], Fold = rep(1:3, 2))
+    check <- pecotmr:::.cvCheckPartitions
+    expect_silent(check(list(sp, sp[6:1, ])))
+    expect_error(check(list(sp, transform(sp, Fold = rev(Fold)))), "same fold")
+    expect_false(pecotmr:::.cvMatches(NULL, list(nested = FALSE)))
+})
+
 test_that("the CV codec leaves shapes it does not split as they are", {
     ids <- c("s1", "s2", "s3")
     expect_identical(

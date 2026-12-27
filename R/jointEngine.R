@@ -76,6 +76,7 @@ NULL
             prediction = if (!is.null(cv$prediction)) {
                 map(cv$prediction, .fmCvSliceCol, r = r)
             },
+            inner = if (length(cv$inner)) map(cv$inner, .fmCvSliceCol, r = r),
             performance = if (!is.null(cv$performance)) {
                 map(cv$performance, .fmCvSliceRow, r = r)
             }
@@ -91,7 +92,7 @@ NULL
     if (is.null(cvRes)) {
         return(NULL)
     }
-    list(
+    out <- list(
         samplePartition = cvRes$samplePartition,
         predictions = if (!is.null(cvRes$predictions)) {
             cvRes$predictions[, r, drop = TRUE]
@@ -105,6 +106,8 @@ NULL
         },
         foldFits = cvRes$foldFits
     )
+    if (!is.null(cvRes$inner)) out$inner <- cvRes$inner[, r]
+    out
 }
 
 # The engine assembles one per-row RECORD per fitted entry: a named list whose
@@ -461,6 +464,7 @@ setMethod(
     cv <- .fmWeightsCv(
         Xc,
         Yc,
+        nested = args$nested,
         "fsusie",
         args$methodArgs,
         cvFolds,
@@ -712,6 +716,7 @@ setMethod(
         samplePartition = sp,
         coverage = cfg$credibleSetParam$coverage,
         verbose = verbose,
+        nested = args$nested,
         mvPrior = mvPrior,
         mvPriorCv = mvPriorCv,
         BPPARAM = cv$BPPARAM %||% SerialParam(),
@@ -1179,6 +1184,7 @@ setMethod(
     list(
         samplePartition = cv$samplePartition,
         predictions = .jointPickByBase(cv$prediction, token),
+        inner = .jointPickByBase(cv$inner, token),
         metrics = .jointPickByBase(cv$performance, token),
         foldFits = foldFits
     )
@@ -1191,40 +1197,11 @@ setMethod(
     if (!is.null(ad)) ad$methodKey else str_c(token, "_weights")
 }
 
-# Fine-mapping CV handoff for one twas method: extract that method's out-of-fold
-# predictions + performance from fineMappingPipeline's retained CV (shared fold
-# partition), shaped like .jointTwasCvResult so the per-condition slice reuses
-# it instead of re-cross-validating an FM-derived method (susie / mvsusie /
-# ...).
+# The fine-mapping key can differ from the TWAS token (susie_inf vs susieInf).
 .twasFmHandoffCv <- function(fineMappingCv, token) {
-    if (is.null(fineMappingCv) || is.null(fineMappingCv$prediction)) {
-        return(NULL)
-    }
-    # The fine-mapping CV names its tables by the method's key (susie_inf),
-    # which differs from the twas token (susieInf) for some methods.
-    key <- .fmTwasMethodKey(token)
-    base <- str_remove(
-        names(fineMappingCv$prediction),
-        "(_predicted|Predicted)$"
-    )
-    hit <- which(base == key)
-    if (length(hit) == 0L) {
-        return(NULL)
-    }
-    pBase <- str_remove(
-        names(fineMappingCv$performance),
-        "(_performance|Performance)$"
-    )
-    pHit <- which(pBase == key)
-    list(
-        samplePartition = fineMappingCv$samplePartition,
-        predictions = fineMappingCv$prediction[[hit[[1L]]]],
-        metrics = if (length(pHit)) {
-            fineMappingCv$performance[[pHit[[1L]]]]
-        } else {
-            NULL
-        }
-    )
+    if (is.null(fineMappingCv$prediction)) return(NULL)
+    cv <- .jointTwasCvResult(fineMappingCv, .fmTwasMethodKey(token))
+    if (!is.null(cv$predictions)) cv
 }
 
 # Whether a TWAS method's cross-validation keeps its per-fold fits: only
@@ -1845,6 +1822,9 @@ setMethod(
     if (!is.null(ma$pi)) {
         return(ma)
     }
+    if (isTRUE(cfg$crossValidationParam$nested)) {
+        abort("Supply a fixed pi or set estimatePi = FALSE for nested CV.")
+    }
     mrA <- learnTwasWeights(
         Xc,
         Yc,
@@ -2032,7 +2012,7 @@ setMethod(
     if (!.jointTwasCvRequested(cfg$crossValidationParam$weightMethods, token)) {
         return(TRUE)
     }
-    if (!is.null(W) && all(W == 0)) {
+    if (!isTRUE(cfg$crossValidationParam$nested) && !is.null(W) && all(W == 0)) {
         # A method whose weights are all zero contributes nothing to
         # cross-validation, and dropping it silently made an empty ensemble
         # look like a modelling result.
@@ -2067,9 +2047,10 @@ setMethod(
     } else {
         cv$maxVariants
     }
-    twasWeightsCv(
-        Xc,
-        Yc,
+    run <- if (is.null(args$nested)) twasWeightsCv else .twasWeightsCvImpl
+    exec(
+        run, Xc, Yc,
+        !!!compact(list(nested = args$nested)),
         fold = cvFolds,
         samplePartitions = args$samplePartition %||% cv$samplePartition,
         weightMethods = wm,
@@ -2092,10 +2073,16 @@ setMethod(
     # A fine-mapping handoff already carries this token's per-fold fits.
     cvRes <- .twasFmHandoffCv(args$fineMappingCv, token)
     if (!is.null(cvRes)) {
+        if (!.cvMatches(cvRes, cv)) {
+            abort("Use the same CV folds and nested setting in both pipelines.")
+        }
         return(cvRes)
     }
     if (.jointTwasCvBlocked(W, cfg, token)) {
         return(NULL)
+    }
+    if (isTRUE(cv$nested) && !is.null(ma$dataDrivenPriorMatrices)) {
+        abort("Nested CV cannot reuse learned priors across folds.")
     }
     .jointTwasLeakageWarn(args, ma)
     .jointTwasCvResult(
@@ -4051,6 +4038,7 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     list(
         samplePartition = cvs[[1L]]$samplePartition,
         prediction = .twasCvBindKeys(map(cvs, "prediction"), cbind),
+        inner = .twasCvBindKeys(map(cvs, "inner"), cbind),
         performance = .twasCvBindKeys(map(cvs, "performance"), rbind)
     )
 }
@@ -4432,7 +4420,10 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
                 g,
                 perTokenEntries,
                 pipeline,
-                list_assign(args, samplePartition = fitArgs$samplePartition),
+                list_assign(
+                    args, samplePartition = fitArgs$samplePartition,
+                    nested = fitArgs$nested
+                ),
                 block,
                 stacking
             ),
@@ -4555,7 +4546,7 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
         ))
     }
     stack <- if (stacking) .twasStackEntries(g, pipeline, args, block)
-    .twasEnsembleLayer(g, perTokenEntries, cfg, stack %||% list())
+    .twasEnsembleLayer(g, perTokenEntries, cfg, stack %||% list(), args$nested)
 }
 
 # The entries of the methods a summary-statistics group's ensemble across
@@ -4652,8 +4643,11 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
 # @noRd
 .jointGroupFitArgs <- function(g, pipeline, args, block, tokens) {
     af <- .jointAfForGroup(g, block)
+    cond <- .jgConditions(g)
+    cv <- .jpConfig(pipeline)$crossValidationParam
     list_assign(
         .twasGroupArgs(g, pipeline, args, tokens),
+        nested = .cvNestedData(cv, .jgX(g), cond$context, cond$trait, block$raw),
         af = af,
         region = args$region,
         h2 = .jointGroupH2(g, pipeline, tokens)
@@ -4670,6 +4664,10 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     }
     cond <- .jgConditions(g)
     spec <- .jpConfig(pipeline)$h2
+    if (isTRUE(.jpConfig(pipeline)$crossValidationParam$nested) &&
+        !is.null(spec$param) && any(is_in(tokens, .twasH2Methods))) {
+        abort("Nested CV cannot reuse heritability estimated on the full data.")
+    }
     if (is.null(spec) || nrow(cond) != 1L) {
         return(NULL)
     }
@@ -4743,6 +4741,11 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
         return(NULL)
     }
     if (is(pipeline, "TwasJointPipeline")) {
+        cv <- .jpConfig(pipeline)$crossValidationParam
+        if (.cvEnabled(cv) &&
+            !all(map_lgl(cached, function(e) .cvMatches(cvResult(e), cv)))) {
+            return(NULL)
+        }
         scale <- .jpConfig(pipeline)$standardized
         if (!is.null(scale) && any(map_lgl(cached, weightStandardized) != scale)) {
             return(NULL)
@@ -4760,24 +4763,13 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
 # 1). Returns a length-nCond list of ensemble TwasWeightsRow (NULL where < 2
 # methods qualify). All methods share the group's fold partition (the runner
 # fixes it before fitting), so their out-of-fold predictions are comparable.
-.twasEnsembleLayer <- function(group, perTokenEntries, cfg, stack = list()) {
+.twasEnsembleLayer <- function(group, perTokenEntries, cfg, stack = list(),
+                               nested = NULL) {
     tokens <- names(perTokenEntries)
     Y <- .jgY(group)
-    r2Cut <- if (is.null(cfg$ensembleParam$r2Threshold)) {
-        0.01
-    } else {
-        cfg$ensembleParam$r2Threshold
-    }
-    solver <- if (is.null(cfg$ensembleParam$solver)) {
-        "quadprog"
-    } else {
-        cfg$ensembleParam$solver
-    }
-    alpha <- if (is.null(cfg$ensembleParam$alpha)) {
-        1
-    } else {
-        cfg$ensembleParam$alpha
-    }
+    r2Cut <- cfg$ensembleParam$r2Threshold %||% 0.01
+    solver <- cfg$ensembleParam$solver %||% "quadprog"
+    alpha <- cfg$ensembleParam$alpha %||% 1
     stdz <- cfg$standardized %||% FALSE
     map(
         seq_len(nrow(.jgConditions(group))),
@@ -4785,6 +4777,7 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
         perTokenEntries = perTokenEntries,
         tokens = tokens,
         Y = Y,
+        nested = nested,
         r2Cut = r2Cut,
         solver = solver,
         alpha = alpha,
@@ -4805,18 +4798,19 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     }
     cv <- .rowCvResult(e)
     w <- .rowWeights(e)
-    if (is.null(cv) || is.null(cv$predictions) || is.null(w)) {
+    if (is.null(cv$predictions) || (is.null(w) && is.null(cv$inner))) {
         return(NULL)
     }
     pr <- cv$predictions
     list(
         token = tk,
+        inner = cv$inner,
         pred = matrix(
             as.numeric(pr),
             ncol = 1L,
             dimnames = list(names(pr), NULL)
         ),
-        weights = matrix(
+        weights = if (!is.null(w)) matrix(
             as.numeric(w),
             ncol = 1L,
             dimnames = list(.rowVariantIds(e), NULL)
@@ -4834,25 +4828,24 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
 # the fold partition their predictions share. Returns list(preds, wts, rsq,
 # partition), skipping methods with no CV / weights.
 # @noRd
-.twasEnsembleCollect <- function(r, perTokenEntries, tokens) {
-    .twasEnsembleParts(compact(map(
-        tokens,
-        .twasEnsembleTokenPart,
-        r = r,
-        perTokenEntries = perTokenEntries
-    )))
+.twasEnsembleCollect <- function(r, perTokenEntries, tokens, extra = list()) {
+    parts <- map(
+        tokens, .twasEnsembleTokenPart,
+        r = r, perTokenEntries = perTokenEntries
+    )
+    .twasEnsembleParts(compact(c(parts, extra)))
 }
 
-# The ensemble inputs of the predictors `parts`, each named by its `token`,
-# and the fold partition the first one with out-of-fold predictions shares.
-# @noRd
 .twasEnsembleParts <- function(parts) {
     if (length(parts) == 0L) {
         return(list(preds = list(), wts = list(), rsq = c()))
     }
     contributing <- map_chr(parts, "token")
-    partitions <- compact(map(parts, "partition"))
+    partitions <- map(parts, "partition")
+    if (any(lengths(map(parts, "inner")) > 0L)) .cvCheckPartitions(partitions)
+    partitions <- compact(partitions)
     list(
+        inner = map(parts, "inner"),
         preds = set_names(
             map(parts, "pred"),
             str_c(contributing, "_predicted")
@@ -4866,17 +4859,6 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     )
 }
 
-# Two predictor sets' ensemble inputs as one.
-# @noRd
-.twasEnsembleMerge <- function(a, b) {
-    list(
-        preds = c(a$preds, b$preds),
-        wts = c(a$wts, b$wts),
-        rsq = c(a$rsq, b$rsq),
-        partition = a$partition %||% b$partition
-    )
-}
-
 # Condition `r`'s predictors from each study's own fits `stack`, named
 # "study/method": its own study's by their out-of-fold predictions, every
 # other study's as fixed predictors on its samples
@@ -4884,7 +4866,7 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
 # @noRd
 .twasStackCollect <- function(r, stack, group, scale) {
     if (length(stack) == 0L) {
-        return(list(preds = list(), wts = list(), rsq = c()))
+        return(list())
     }
     studies <- .jgConditions(group)$study
     own <- map2(
@@ -4905,7 +4887,7 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
         group = group,
         scale = scale
     ))
-    .twasEnsembleParts(compact(c(own, external)))
+    c(own, external)
 }
 
 # @noRd
@@ -4981,8 +4963,8 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     w * if_else(valid, sdTo / sdFrom, 0)
 }
 
-# SR-TWAS ensemble entry for one condition: combine the R^2-passing methods
-# (>= 2) via ensembleWeights; NULL when too few pass or the solve fails.
+# Fit the final ensemble on qualifying methods. Nested predictions remain
+# available even when too few methods pass the final screen.
 # @noRd
 .twasEnsembleCondition <- function(
     r,
@@ -4995,23 +4977,44 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     stdz,
     cfg,
     stack = list(),
-    group = NULL
+    group = NULL,
+    nested = NULL
 ) {
-    coll <- .twasEnsembleMerge(
-        .twasEnsembleCollect(r, perTokenEntries, tokens),
+    coll <- .twasEnsembleCollect(
+        r, perTokenEntries, tokens,
         .twasStackCollect(r, stack, group, cfg$ensembleParam$transferScale)
     )
-    passing <- names(coll$rsq)[!is.na(coll$rsq) & coll$rsq >= r2Cut]
-    if (length(passing) < 2L) {
-        return(NULL)
+    if (length(coll$preds) < 2L) return(NULL)
+    y <- Y[, r]
+    evaluation <- list()
+    if (!is.null(nested)) {
+        nested$Y <- nested$Y[, r, drop = FALSE]
+        nested$pheno <- nested$pheno[r]
+        y <- .cvTargets(nested, coll$partition)[, 1L]
+        score <- .ensembleNestedCv(coll, nested, r2Cut, solver, alpha, cfg$seed)
+        evaluation <- list(
+            predictions = score,
+            metrics = if (all(is.finite(score))) .cvMetricRow(score, y)
+        )
     }
+    # A full-data screen cannot invalidate independently held-out predictions.
+    cvOnly <- function() {
+        if (is.null(nested) || !any(is.finite(score))) return(NULL)
+        TwasWeightsRow(
+            variantIds = character(), weights = NULL,
+            cvResult = c(list(samplePartition = coll$partition), evaluation),
+            weightStandardized = stdz
+        )
+    }
+    passing <- names(coll$rsq)[.ensemblePassing(coll$rsq, r2Cut)]
+    if (length(passing) < 2L || !.jointFitsFullData(cfg)) return(cvOnly())
     ens <- try_fetch(
         ensembleWeights(
             cvResults = list(
                 prediction = coll$preds[str_c(passing, "_predicted")],
                 samplePartition = coll$partition
             ),
-            Y = Y[, r],
+            Y = y,
             twasWeightList = coll$wts[str_c(passing, "_weights")],
             contextIndex = 1,
             solver = solver,
@@ -5019,11 +5022,9 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
         ),
         error = function(cnd) NULL
     )
-    if (is.null(ens) || is.null(ens$ensembleTwasWeights)) {
-        return(NULL)
-    }
+    if (is.null(ens$ensembleTwasWeights)) return(cvOnly())
     .twasEnsembleRow(
-        ens,
+        c(ens, evaluation),
         coll$partition,
         rownames(coll$wts[[str_c(passing[1L], "_weights")]]),
         stdz,
@@ -5040,10 +5041,8 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     set_names(.nonzeroVarColumns(X), colnames(X))
 }
 
-# The ensemble's row: its combined weights, and a cvResult recording its
-# cross-fit out-of-fold predictions and metrics over its methods' folds, as
-# each method's does, beside the stacking coefficients and the methods' own
-# R^2. `fallbackIds` names the weights when the ensemble's do not.
+# The final weights and coefficients are separate from any nested CV scores.
+# `fallbackIds` names the weights when the ensemble's do not.
 # @noRd
 .twasEnsembleRow <- function(
     ens,

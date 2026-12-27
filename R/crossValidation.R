@@ -11,14 +11,6 @@ NULL
 # output key format live here so the two paths cannot drift.
 # =============================================================================
 
-# =============================================================================
-# Shared cross-validation engine
-# =============================================================================
-# One CV harness backs both twasWeightsCv() (predictive weight methods) and the
-# fine-mapping CV (.fmWeightsCv, susie/mvsusie/fsusie). Callers differ only in
-# the per-fold fit; partitioning, the parallel fold loop, prediction, fold
-# aggregation, the metric block, and the output key format live here.
-
 # Sample/Fold partition: shuffle samples, then cut into `fold` contiguous
 # blocks.
 # @noRd
@@ -83,40 +75,136 @@ NULL
     rlang::hash(tbl)
 }
 
-# One CV fold: split train/test by fold `j`, drop zero-variance training
-# columns,
-# fit via `fitFold(Xtr, Ytr, j, fitFoldCtx)`, and predict the held-out samples.
+.cvCheckPartitions <- function(partitions) {
+    if (any(map_lgl(partitions, is.null)) ||
+        n_distinct(map_chr(partitions, .cvPartitionKey)) != 1L) {
+        abort("Nested CV requires the same fold partition for every method.")
+    }
+}
+
+# Single-fold predictions cannot substitute for leave-two-folds-out scores.
+.cvMatches <- function(cv, cfg) {
+    if (is.null(cv)) return(FALSE)
+    if (!isTRUE(cfg$nested)) return(!length(cv$inner))
+    sp <- cv$samplePartition
+    length(cv$inner) > 0L && n_distinct(sp$Fold) == cfg$folds &&
+        (is.null(cfg$samplePartition) ||
+            identical(.cvPartitionKey(sp), .cvPartitionKey(cfg$samplePartition)))
+}
+
+# Hold out one or two folds, drop constant training columns, then predict
+# all held-out samples with the same fit.
 # @noRd
 .cvRunFold <- function(j, cv) {
     X <- cv$X
     Y <- cv$Y
     samplePartition <- cv$samplePartition
-    foldIds <- cv$foldIds
-    fitFold <- cv$fitFold
-    fitFoldCtx <- cv$fitFoldCtx
-    fitRetention <- cv$fitRetention
     verbose <- cv$verbose
     if (verbose >= 1) {
-        msg <- glue("  CV fold {j}/{length(foldIds)} ...")
+        msg <- glue("  CV fold {paste(j, collapse = '+')}/{length(cv$foldIds)} ...")
         inform(msg)
     }
-    testIds <- samplePartition |> filter(.data$Fold == j) |> pull("Sample")
+    testIds <- samplePartition$Sample[samplePartition$Fold %in% j]
     isTest <- is_in(rownames(X), testIds)
     if (all(isTest) || !any(isTest)) {
         return(list(preds = list(), fits = list()))
+    }
+    if (!is.null(cv$nested)) {
+        # Fit all nuisance parameters on the training rows of this split.
+        d <- cv$nested
+        if (sum(!isTest) < 2L) {
+            abort("Nested CV needs at least two training samples per split.")
+        }
+        X <- .qtlHandleCovariateNa(X, train = !isTest)
+        X <- .cvAdjust(X, d$geno, !isTest)
+        Y <- .cvAdjustY(d, !isTest)
+        if (d$scale) {
+            sx <- apply(X[!isTest, , drop = FALSE], 2, sd)
+            sx[sx < sqrt(.Machine$double.eps)] <- Inf
+            X <- sweep(X, 2, sx, "/")
+            sy <- apply(Y[!isTest, , drop = FALSE], 2, sd)
+            sy[sy < sqrt(.Machine$double.eps)] <- 1
+            Y <- sweep(Y, 2, sy, "/")
+        }
     }
     trainAll <- X[!isTest, , drop = FALSE]
     Xte <- X[isTest, , drop = FALSE]
     Ytr <- Y[!isTest, , drop = FALSE]
     keep <- .nonzeroVarColumns(trainAll)
     Xtr <- trainAll[, keep, drop = FALSE]
-    ff <- fitFold(Xtr, Ytr, j, fitFoldCtx)
+    ff <- cv$fitFold(Xtr, Ytr, j, cv$fitFoldCtx)
     preds <- map(ff$weights, .cvFoldPrediction, Xte = Xte)
+    if (isTRUE(cv$nested$scale)) {
+        preds <- map(preds, function(p) if (!is.null(p)) sweep(p, 2, sy, "*"))
+    }
+    if (length(j) == 2L) {
+        return(list(preds = preds))
+    }
     list(
         preds = preds,
         weights = if (cv$keepFoldWeights) ff$weights,
-        fits = if (identical(fitRetention, "none")) list() else ff$fits
+        fits = if (identical(cv$fitRetention, "none")) list() else ff$fits
     )
+}
+
+# Use the original data on the group's sample and variant grid. Each split
+# estimates imputation, regression and scale parameters from its training rows.
+.cvNestedData <- function(cv, X, context, trait, dosage) {
+    if (!isTRUE(cv$nested)) return(NULL)
+    ids <- rownames(X)
+    context <- as.character(context)
+    trait <- as.character(trait)
+    raw <- map2(context, trait, function(ctx, id) {
+        se <- .qtlContextSe(cv$data, ctx)
+        SummarizedExperiment::assay(se)[id, ids]
+    })
+    Y <- do.call(cbind, raw)
+    if (anyNA(Y)) abort("Nested CV requires complete expression data.")
+    if (is.null(dosage)) abort("Nested CV requires unadjusted genotypes.")
+    rownames(Y) <- ids
+    rp <- cv$residualizationParam
+    designs <- .qtlPhenoDesigns(cv$data, unique(context), rp, defer = TRUE)
+    list(
+        X = dosage[ids, colnames(X), drop = FALSE],
+        Y = Y,
+        pheno = designs[context],
+        geno = .qtlGenoDesign(cv$data, unique(context), rp, defer = TRUE),
+        scale = .qtlScaleResiduals(rp)
+    )
+}
+
+.cvAdjust <- function(Y, C, train, center = TRUE) {
+    if (is.null(C)) {
+        if (!center) return(Y)
+        return(sweep(Y, 2, colMeans(Y[train, , drop = FALSE])))
+    }
+    C <- .qtlHandleCovariateNa(C[rownames(Y), , drop = FALSE], train = train)
+    D <- cbind(1, sweep(C, 2, colMeans(C[train, , drop = FALSE])))
+    b <- stats::lm.fit(D[train, , drop = FALSE], Y[train, , drop = FALSE])$coefficients
+    b <- as.matrix(b)
+    b[is.na(b)] <- 0
+    if (!center) b[1L, ] <- 0
+    Y - D %*% b
+}
+
+.cvAdjustY <- function(d, train, center = TRUE) {
+    Y <- d$Y
+    for (i in seq_len(ncol(Y))) {
+        Y[, i] <- .cvAdjust(Y[, i, drop = FALSE], d$pheno[[i]], train, center)
+    }
+    Y
+}
+
+# Score Xw in phenotype units, without predicting a fold-specific intercept.
+.cvTargets <- function(d, partition, exclude = NULL) {
+    Y <- d$Y
+    if (all(map_lgl(d$pheno, is.null))) return(Y)
+    fold <- partition$Fold[match(rownames(Y), partition$Sample)]
+    for (f in setdiff(unique(fold), exclude)) {
+        adjusted <- .cvAdjustY(d, !fold %in% c(f, exclude), center = FALSE)
+        Y[fold == f, ] <- adjusted[fold == f, ]
+    }
+    Y
 }
 
 # No-op fold fitter: used when the caller only wants the fold partition.
@@ -156,12 +244,15 @@ NULL
     fitRetention = c("none", "slim", "full"),
     verbose = 1,
     seed = NULL,
-    keepFoldWeights = FALSE
+    keepFoldWeights = FALSE,
+    nested = NULL
 ) {
     fitRetention <- arg_match(fitRetention)
     .applySeed(seed)
     prep <- .cvPrepareData(X, Y, fold, verbose)
-    X <- .cvSubsampleVariants(prep$X, maxNumVariants, variantsToKeep, verbose)
+    X <- .cvSubsampleVariants(
+        nested$X %||% prep$X, maxNumVariants, variantsToKeep, verbose
+    )
     Y <- prep$Y
     samplePartition <- .cvResolvePartition(
         samplePartitions,
@@ -170,6 +261,24 @@ NULL
         verbose
     )
     foldIds <- sort(unique(samplePartition$Fold))
+    splits <- foldIds
+    if (!is.null(nested)) {
+        nested$X <- NULL
+        if (!is.null(fitFoldCtx$mvPriorCv) ||
+            !is.null(fitFoldCtx$dataDrivenPriorMatricesCv) ||
+            length(fitFoldCtx$foldWeights)) {
+            abort("Single-fold priors or weights cannot be used for paired folds.")
+        }
+        if (length(foldIds) < 3L || length(foldIds) != fold ||
+            anyNA(samplePartition$Fold) ||
+            anyDuplicated(samplePartition$Sample) ||
+            !setequal(samplePartition$Sample, rownames(Y))) {
+            abort("Nested CV needs a complete partition into at least three folds.")
+        }
+        colnames(nested$Y) <- colnames(Y)
+        Y <- .cvTargets(nested, samplePartition)
+        splits <- c(as.list(foldIds), utils::combn(foldIds, 2L, simplify = FALSE))
+    }
     st <- proc.time()
     cvState <- list(
         X = X,
@@ -181,10 +290,26 @@ NULL
         fitRetention = fitRetention,
         keepFoldWeights = keepFoldWeights,
         verbose = verbose,
-        rngSeed = seed
+        rngSeed = seed,
+        nested = nested
     )
-    foldResults <- .cvRunFolds(foldIds, cvState, BPPARAM)
-    .cvOutput(cvState, foldResults, st)
+    results <- .cvRunFolds(splits, cvState, BPPARAM)
+    out <- .cvOutput(cvState, results[seq_along(foldIds)], st)
+    if (!is.null(nested)) {
+        # A fit excluding i and j predicts j for outer i and i for outer j.
+        # Stack one sample-by-condition block per outer fold for the FM handoff.
+        out$inner <- imap(out$prediction, function(pred, key) {
+            mk <- str_remove(key, "_predicted$")
+            blocks <- map(foldIds, function(i) {
+                use <- map_lgl(splits, function(pair) length(pair) == 2L && i %in% pair)
+                block <- .cvPredMatrix(mk, results[use], Y)
+                block[samplePartition$Sample[samplePartition$Fold == i], ] <- NA_real_
+                block
+            })
+            exec(rbind, !!!blocks)
+        })
+    }
+    out
 }
 
 # The engine's result from its folds': the partition, the out-of-fold
@@ -668,12 +793,19 @@ setClass(
         samplePartition = "list_OR_NULL",
         maxVariants = "numeric_OR_NULL",
         weightMethods = "list_OR_NULL",
-        fitFullData = "logical"
+        fitFullData = "logical",
+        nested = "logical"
     )
 )
 
 setValidity("CrossValidationParam", function(object) {
     problems <- .cvFitFullDataProblem(object@fitFullData, object@folds)
+    if (length(object@nested) != 1L || is.na(object@nested)) {
+        return("nested must be TRUE or FALSE.")
+    }
+    if (object@nested && (!.cvEnabled(object) || object@folds < 3L)) {
+        return("Nested CV requires at least three folds.")
+    }
     if (length(problems) == 0L) TRUE else problems
 })
 
@@ -733,6 +865,14 @@ setValidity("CrossValidationParam", function(object) {
 #'   from such a run carries its \code{cvResult} and nothing else, so it
 #'   cannot be exported and cannot supply full-data weights or fits
 #'   downstream.
+#' @param nested Also hold out each pair of folds to evaluate the individual-
+#'   level TWAS ensemble. Requires at least three folds. Use the same setting
+#'   in both pipelines. By default, only the base methods are evaluated.
+#'   Nested CV uses one \code{QtlDataset} with complete outcomes and fixed
+#'   priors, without phenotype screening. Covariate adjustment and scaling
+#'   are fitted on each training split. Scores are returned in outcome
+#'   units without an intercept. Fine mapping passes both sets of predictions
+#'   directly to TWAS instead of storing fold weights for replay.
 #' @return A \code{CrossValidationParam} object, a \code{\link{MethodParam}}.
 #' @examples
 #' CrossValidationParam(folds = 10, BPPARAM = BiocParallel::SerialParam())
@@ -744,7 +884,8 @@ CrossValidationParam <- function(
     samplePartition = NULL,
     maxVariants = NULL,
     weightMethods = NULL,
-    fitFullData = TRUE
+    fitFullData = TRUE,
+    nested = FALSE
 ) {
     new(
         "CrossValidationParam",
@@ -753,7 +894,8 @@ CrossValidationParam <- function(
         samplePartition = samplePartition,
         maxVariants = maxVariants,
         weightMethods = weightMethods,
-        fitFullData = fitFullData
+        fitFullData = fitFullData,
+        nested = nested
     )
 }
 
@@ -769,7 +911,8 @@ CrossValidationParam <- function(
         # resolves these two as well but never reads them.
         maxVariants = crossValidationParam$maxVariants %||% -1,
         weightMethods = crossValidationParam$weightMethods,
-        fitFullData = crossValidationParam$fitFullData %||% TRUE
+        fitFullData = crossValidationParam$fitFullData %||% TRUE,
+        nested = isTRUE(crossValidationParam$nested)
     )
 }
 
@@ -791,6 +934,7 @@ CrossValidationParam <- function(
     set <- names(crossValidationParam)[
         map_lgl(as.list(crossValidationParam), .cvFieldIsSet)
     ]
+    set <- setdiff(set, "nested") # TRUE already requires folds >= 3.
     if (length(set) == 0L) {
         return(invisible(NULL))
     }

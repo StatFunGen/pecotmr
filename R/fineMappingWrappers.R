@@ -5107,7 +5107,8 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     fitRetention = "slim",
     seed = NULL,
     region = NULL,
-    fitFullData = TRUE
+    fitFullData = TRUE,
+    nested = NULL
 ) {
     out <- .fmXFitAll(
         toRun,
@@ -5130,6 +5131,7 @@ extractTopPipInfo <- function(fmRow, sumstats) {
         y = y,
         coverage = credibleSetParam$coverage,
         methodArgs = methodArgs,
+        nested = nested,
         cvFolds = cvFolds,
         cvBpparam = cvBpparam,
         samplePartition = samplePartition,
@@ -5240,7 +5242,8 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     seed,
     verbose,
     ctx,
-    tid
+    tid,
+    nested = NULL
 ) {
     if (!(cvFolds > 1L && length(out) > 0L)) {
         return(out)
@@ -5258,6 +5261,7 @@ extractTopPipInfo <- function(fmRow, sumstats) {
         names(out),
         methodArgs,
         cvFolds,
+        nested = nested,
         samplePartition = samplePartition,
         coverage = coverage,
         verbose = verbose,

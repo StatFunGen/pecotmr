@@ -12,7 +12,8 @@ CrossValidationParam(
   samplePartition = NULL,
   maxVariants = NULL,
   weightMethods = NULL,
-  fitFullData = TRUE
+  fitFullData = TRUE,
+  nested = FALSE
 )
 }
 \arguments{
@@ -50,6 +51,15 @@ the cross-validation results, and requires \code{folds >= 2}. A row
 from such a run carries its \code{cvResult} and nothing else, so it
 cannot be exported and cannot supply full-data weights or fits
 downstream.}
+
+\item{nested}{Also hold out each pair of folds to evaluate the individual-
+level TWAS ensemble. Requires at least three folds. Use the same setting
+in both pipelines. By default, only the base methods are evaluated.
+Nested CV uses one \code{QtlDataset} with complete outcomes and fixed
+priors, without phenotype screening. Covariate adjustment and scaling
+are fitted on each training split. Scores are returned in outcome
+units without an intercept. Fine mapping passes both sets of predictions
+directly to TWAS instead of storing fold weights for replay.}
 }
 \value{
 A \code{CrossValidationParam} object, a \code{\link{MethodParam}}.

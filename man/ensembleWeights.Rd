@@ -16,9 +16,8 @@ ensembleWeights(
 \arguments{
 \item{cvResults}{Output of \code{\link{twasWeightsCv}}, with
 \code{$prediction} (named list of method -> out-of-fold prediction matrix,
-keys like \code{"susie_predicted"}) and, to cross-validate the ensemble
-itself, the \code{$samplePartition} the predictions were made over. For
-multi-dataset: a list of such objects.}
+keys like \code{"susie_predicted"}). For multiple datasets, supply
+a list of such objects.}
 
 \item{Y}{Observed outcome vector or matrix (samples x contexts). For
 multi-dataset: a list of vectors/matrices, one per dataset.}
@@ -59,13 +58,6 @@ A list with components:
   \item{methodPerformance}{Named numeric vector of per-method R-squared
     computed from out-of-fold CV predictions. Preserved so users can still
     report individual method performance.}
-  \item{predictions}{The ensemble's own out-of-fold predictions, cross-fit
-    (see Details) and named by sample, or \code{NULL} unless every sample
-    is named and placed in a fold of \code{cvResults$samplePartition}.}
-  \item{metrics}{The CV metrics of those predictions, as
-    \code{\link{twasWeightsCv}} reports each method's: \code{corr},
-    \code{rsq}, \code{adj_rsq}, \code{pval}, \code{RMSE} and \code{MAE}.
-    \code{NULL} with \code{predictions}.}
 }
 }
 \description{
@@ -93,7 +85,7 @@ The stacked regression solves:
 where \eqn{P} contains the out-of-fold predictions from the \eqn{K} methods.
 Each fit centers \eqn{y} and each column of \eqn{P} on its training samples
 only. This accounts for an intercept when estimating the coefficients.
-The returned predictions are weighted genetic scores without the intercept.
+The combined weights apply to genetic scores without the intercept.
 \code{"quadprog"} enforces
 both constraints during optimization; \code{"nnls"}, \code{"lbfgsb"}, and
 \code{"glmnet"} enforce non-negativity only, then normalize coefficients
@@ -105,11 +97,10 @@ warning.
 Methods whose CV predictions have zero variance (e.g., when all weights are
 zero) are excluded from the optimization and assigned \eqn{\zeta_k = 0}.
 
-The ensemble is cross-validated over the same folds as its methods, by
-cross-fitting: each fold's samples are predicted with coefficients fit on
-the other folds' out-of-fold predictions only, so its metrics compare with
-the methods' own. The coefficients returned in \code{methodCoef} are the
-ones fit on every sample.
+This function trains the ensemble. To evaluate it on held-out samples,
+use \code{\link{twasWeightsPipeline}} with
+\code{CrossValidationParam(folds = 5, nested = TRUE)}. Each outer fold
+is excluded from both the base fits and the choice of methods and weights.
 
 Predictions and Y are aligned by sample names (rownames) when available,
 rather than assuming positional order.

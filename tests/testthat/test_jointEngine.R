@@ -256,7 +256,8 @@ test_that(".runJointCell: cross-context FM uses the per-fold mr.mash prior", {
             mvPrior = NULL,
             mvPriorCv = NULL,
             BPPARAM = BiocParallel::SerialParam(),
-            seed = NULL
+            seed = NULL,
+            nested = NULL
         ) {
             captured <<- list(
                 mvPriorCv = mvPriorCv,
@@ -1266,7 +1267,7 @@ test_that(".twasEnsembleLayer: 2+ passing methods -> per-condition ensembles", {
     expect_equal(sum(coef), 1, tolerance = 1e-6)
 })
 
-test_that(".twasEnsembleLayer records the ensemble's own CV, as a method's", {
+test_that("single-fold predictions train the ensemble without scoring it", {
     set.seed(4)
     g <- .je_ensGroup()
     folds <- data.frame(
@@ -1291,31 +1292,10 @@ test_that(".twasEnsembleLayer records the ensemble's own CV, as a method's", {
         )
     )
     cv <- cvResult(ens[[1L]])
-    expect_named(cv$metrics, c("corr", "rsq", "adj_rsq", "pval", "RMSE", "MAE"))
-    expect_named(cv$predictions, rownames(.jgY(g)))
+    expect_null(cv$metrics)
+    expect_null(cv$predictions)
     expect_identical(cv$samplePartition, folds)
-    expect_equal(
-        cv$metrics[["rsq"]],
-        cor(cv$predictions, .jgY(g)[, 1L])^2
-    )
-    # Without the folds there is nothing to cross-fit over.
-    unfolded <- pecotmr:::.twasEnsembleLayer(
-        g,
-        list(
-            lasso_weights = .je_ensEntries(g, 0.85),
-            enet = .je_ensEntries(g, 0.70)
-        ),
-        list(
-            ensembleParam = list(
-                enabled = TRUE,
-                r2Threshold = 0.01,
-                solver = "quadprog",
-                alpha = 1
-            ),
-            standardized = FALSE
-        )
-    )
-    expect_null(cvResult(unfolded[[1L]])$metrics)
+    expect_equal(sum(cv$methodCoef), 1)
 })
 
 test_that(".twasEnsembleLayer: under 2 methods past the R^2 cutoff -> NULL", {

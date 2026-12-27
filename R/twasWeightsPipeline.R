@@ -1194,15 +1194,17 @@ combineTwasWeights <- function(..., ldReference = NULL) {
         .twasRowCvResult,
         fineMappingResult = fineMappingResult
     ))
+    if (any(lengths(map(cvs, "inner")) > 0L)) {
+        .cvCheckPartitions(map(cvs, "samplePartition"))
+    }
     prediction <- .twasCvConcat(map(cvs, "prediction"))
     if (length(prediction) == 0L) {
         return(NULL)
     }
     list(
-        # The first row that carries one defines the partition, as the
-        # "only set it if still NULL" assignment did.
         samplePartition = cvs[[1L]]$samplePartition,
         prediction = prediction,
+        inner = .twasCvConcat(map(cvs, "inner")),
         performance = .twasCvConcat(map(cvs, "performance"))
     )
 }
@@ -1542,7 +1544,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   its phenotypes under it.
 #' @param crossValidationParam Cross-validation settings, built with
 #'   \code{\link{CrossValidationParam}}: \code{folds} (default \code{0}, no
-#'   CV), \code{threads}, \code{samplePartition}, \code{maxVariants} (cap
+#'   CV), \code{BPPARAM}, \code{samplePartition}, \code{maxVariants} (cap
 #'   on the CV design matrix), \code{weightMethods} (which methods to
 #'   cross-validate; unset means every method with non-zero weights) and
 #'   \code{fitFullData} (\code{FALSE} keeps only the cross-validation
@@ -1645,8 +1647,9 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   and \code{transferScale}. On individual-level data stacking reads
 #'   out-of-fold predictions, so \code{enabled = TRUE} requires
 #'   \code{crossValidationParam} with \code{folds >= 2} and is an error
-#'   otherwise --- it previously returned a result quietly missing its
-#'   ensemble row. On summary statistics it reads held-out splits of the
+#'   otherwise. To score a within-study ensemble, set \code{nested = TRUE}
+#'   in \code{CrossValidationParam} for both pipelines.
+#'   On summary statistics it reads held-out splits of the
 #'   statistics instead. With \code{acrossStudies = TRUE} and a
 #'   \code{"study"} \code{jointSpecification}, each study's ensemble also
 #'   stacks the other studies' fits, as MAGEPRO and LEOPARD combine
@@ -1772,7 +1775,8 @@ setGeneric("twasWeightsPipeline", function(data, ...) {
         .twasJointSpecGridWork(spec, tokens, contexts, traits, marker, ctx),
         ctx$data,
         ctx$genotypeFilter,
-        ctx$residualizationParam
+        ctx$residualizationParam,
+        nested = !is.null(marker) && isTRUE(.jpConfig(marker)$crossValidationParam$nested)
     )
 }
 
@@ -1930,6 +1934,9 @@ setGeneric("twasWeightsPipeline", function(data, ...) {
     completeSamples = FALSE,
     seed = NULL
 ) {
+    if (isTRUE(crossValidationParam$nested) && usePCA) {
+        abort("Nested CV cannot use full-sample expression PCs as outcomes.")
+    }
     phenotypeFilter <- .twasResolvePhenotypeFilter(phenotypeFilterParam)
     fitRetention <- arg_match(fitRetention)
     .twasAssertCoupling(coupling)
@@ -2016,7 +2023,8 @@ setGeneric("twasWeightsPipeline", function(data, ...) {
                     joint$work,
                     data,
                     resolved$genotypeFilter,
-                    residualizationParam
+                    residualizationParam,
+                    nested = crossValidationParam$nested
                 ),
                 data
             ),
@@ -2048,7 +2056,8 @@ setGeneric("twasWeightsPipeline", function(data, ...) {
                 .qtlWorkOf(list(gridWork, joint$work), .twasQdsAssembleResults),
                 data,
                 resolved$genotypeFilter,
-                residualizationParam
+                residualizationParam,
+                nested = crossValidationParam$nested
             ),
             data
         ),
@@ -2391,6 +2400,14 @@ setMethod(
 # @noRd
 .twasJointSetup <- function(data, norm, cfg) {
     cvCfg <- .cvResolve(cfg$crossValidationParam)
+    if (cvCfg$nested) {
+        if (!is.null(cfg$mashPrior) || isTRUE(cfg$ensembleParam$acrossStudies) ||
+            identical(cfg$phenotypeFilter$outlierAction, "drop")) {
+            abort("Nested CV requires a within-study fit without outlier screening or learned priors.")
+        }
+        cvCfg$data <- data
+        cvCfg$residualizationParam <- cfg$residualizationParam
+    }
     mash <- .twasQdsUnpackMash(cfg$mashPrior, cvCfg$samplePartition, norm)
     marker <- .twasQdsMarker(
         crossValidationParam = list_assign(
@@ -4086,6 +4103,9 @@ setMethod(
     .twasAssertCoupling(coupling)
     .twasAssertCouplingGroups(coupling, !missing(coupling), jointSpecification)
     assertFlag(completeSamples)
+    if (isTRUE(crossValidationParam$nested)) {
+        abort("Run nested CV on one QtlDataset at a time.")
+    }
     .twasAssertResidualCorrelation(residualCorrelation)
     .twasWarnResidualOverride(mashPrior, residualCorrelation)
     .ensembleAssertCollection(ensembleParam, data)
@@ -5177,9 +5197,8 @@ setMethod(
 #'
 #' @param cvResults Output of \code{\link{twasWeightsCv}}, with
 #'   \code{$prediction} (named list of method -> out-of-fold prediction matrix,
-#'   keys like \code{"susie_predicted"}) and, to cross-validate the ensemble
-#'   itself, the \code{$samplePartition} the predictions were made over. For
-#'   multi-dataset: a list of such objects.
+#'   keys like \code{"susie_predicted"}). For multiple datasets, supply
+#'   a list of such objects.
 #' @param Y Observed outcome vector or matrix (samples x contexts). For
 #'   multi-dataset: a list of vectors/matrices, one per dataset.
 #' @param twasWeightList Optional named list of weight matrices from
@@ -5214,13 +5233,6 @@ setMethod(
 #'   \item{methodPerformance}{Named numeric vector of per-method R-squared
 #'     computed from out-of-fold CV predictions. Preserved so users can still
 #'     report individual method performance.}
-#'   \item{predictions}{The ensemble's own out-of-fold predictions, cross-fit
-#'     (see Details) and named by sample, or \code{NULL} unless every sample
-#'     is named and placed in a fold of \code{cvResults$samplePartition}.}
-#'   \item{metrics}{The CV metrics of those predictions, as
-#'     \code{\link{twasWeightsCv}} reports each method's: \code{corr},
-#'     \code{rsq}, \code{adj_rsq}, \code{pval}, \code{RMSE} and \code{MAE}.
-#'     \code{NULL} with \code{predictions}.}
 #' }
 #'
 #' @details
@@ -5230,7 +5242,7 @@ setMethod(
 #' where \eqn{P} contains the out-of-fold predictions from the \eqn{K} methods.
 #' Each fit centers \eqn{y} and each column of \eqn{P} on its training samples
 #' only. This accounts for an intercept when estimating the coefficients.
-#' The returned predictions are weighted genetic scores without the intercept.
+#' The combined weights apply to genetic scores without the intercept.
 #' \code{"quadprog"} enforces
 #' both constraints during optimization; \code{"nnls"}, \code{"lbfgsb"}, and
 #' \code{"glmnet"} enforce non-negativity only, then normalize coefficients
@@ -5242,11 +5254,10 @@ setMethod(
 #' Methods whose CV predictions have zero variance (e.g., when all weights are
 #' zero) are excluded from the optimization and assigned \eqn{\zeta_k = 0}.
 #'
-#' The ensemble is cross-validated over the same folds as its methods, by
-#' cross-fitting: each fold's samples are predicted with coefficients fit on
-#' the other folds' out-of-fold predictions only, so its metrics compare with
-#' the methods' own. The coefficients returned in \code{methodCoef} are the
-#' ones fit on every sample.
+#' This function trains the ensemble. To evaluate it on held-out samples,
+#' use \code{\link{twasWeightsPipeline}} with
+#' \code{CrossValidationParam(folds = 5, nested = TRUE)}. Each outer fold
+#' is excluded from both the base fits and the choice of methods and weights.
 #'
 #' Predictions and Y are aligned by sample names (rownames) when available,
 #' rather than assuming positional order.
@@ -5267,6 +5278,7 @@ setMethod(
 #' ens <- ensembleWeights(cvResults = cv, Y = y)
 #' ens$methodCoef # combination weights, sum to 1
 #'
+#' @importFrom checkmate assertCount
 #' @importFrom stats optim coef complete.cases sd cor
 #' @export
 ensembleWeights <- function(
@@ -5278,100 +5290,84 @@ ensembleWeights <- function(
     alpha = 1
 ) {
     solver <- arg_match(solver)
-    .ensembleValidateArgs(cvResults, Y, contextIndex)
-    norm <- .ensembleNormalizeInput(cvResults, Y, twasWeightList)
-    nm <- .ensembleMethodNames(norm$cvResults)
-    stacked <- .ensembleStackPredictions(
-        norm$cvResults,
-        norm$Y,
-        nm,
-        contextIndex
-    )
-    methodSds <- apply(stacked$P, 2, sd)
-    zeta <- .ensembleSolveZeta(
-        stacked$P,
-        stacked$yObs,
-        methodSds,
-        nm,
-        solver,
-        alpha
-    )
-    crossFit <- .ensembleCrossFit(stacked, solver, alpha)
-    list(
-        methodCoef = zeta,
-        ensembleTwasWeights = .ensembleCombineWeights(
-            norm$twasWeightList,
-            nm$baseNames,
-            zeta,
-            nm$K
-        ),
-        methodPerformance = .ensembleMethodRsq(
-            stacked$P,
-            stacked$yObs,
-            methodSds,
-            nm$baseNames,
-            nm$K
-        ),
-        predictions = crossFit$predictions,
-        metrics = crossFit$metrics
-    )
-}
-
-# The ensemble's own out-of-fold predictions, cross-fit -- each fold's
-# samples predicted with coefficients fit on the other folds' out-of-fold
-# predictions only -- named by sample, and their CV metrics. Both NULL unless
-# every sample has a fold.
-# @noRd
-.ensembleCrossFit <- function(stacked, solver, alpha) {
-    if (is.null(stacked$fold) || n_distinct(stacked$fold) < 2L) {
-        return(list(predictions = NULL, metrics = NULL))
+    if (is.null(cvResults)) abort("'cvResults' is required.")
+    if (is.null(Y)) abort("'Y' is required.")
+    assertCount(contextIndex, positive = TRUE)
+    if (!is.list(cvResults) || !length(cvResults)) {
+        abort("'cvResults' must be a non-empty list.")
     }
-    parts <- map(
-        unique(stacked$fold),
-        .ensembleFoldPrediction,
-        stacked = stacked,
-        solver = solver,
-        alpha = alpha
-    )
-    rows <- list_c(map(parts, "rows"))
-    pred <- set_names(
-        list_c(map(parts, "pred"))[order(rows)],
-        stacked$samples
-    )
-    list(predictions = pred, metrics = .cvMetricRow(pred, stacked$yObs))
-}
-
-# Fold `f`'s rows of the stacked predictions, combined with the coefficients
-# the other folds' rows give.
-# @noRd
-.ensembleFoldPrediction <- function(f, stacked, solver, alpha) {
-    held <- stacked$fold == f
-    zeta <- .ensembleTrainZeta(
-        stacked$P[!held, , drop = FALSE],
-        stacked$yObs[!held],
-        solver,
-        alpha
-    )
-    list(
-        rows = which(held),
-        pred = drop(stacked$P[held, , drop = FALSE] %*% zeta)
-    )
-}
-
-# Coefficients over every method from training rows `P`: solved over the
-# methods whose predictions vary there, the rest left at 0. A lone such method
-# takes full weight, as .ensembleSolveZeta() gives it, without its message.
-# @noRd
-.ensembleTrainZeta <- function(P, y, solver, alpha) {
-    valid <- apply(P, 2, sd) > .Machine$double.eps
-    if (sum(valid) <= 1L) {
-        return(as.numeric(valid))
+    if (!is.null(cvResults$prediction)) {
+        cvResults <- list(cvResults)
+        Y <- list(Y)
+        if (!is.null(twasWeightList)) twasWeightList <- list(twasWeightList)
     }
-    replace(
-        rep(0, ncol(P)),
-        valid,
-        .ensembleSolveValid(P[, valid, drop = FALSE], y, solver, alpha)
+    if (!is.list(Y) || length(Y) != length(cvResults)) {
+        abort("'Y' must be a list of the same length as 'cvResults'.")
+    }
+    if (!is.null(twasWeightList) &&
+        (!is.list(twasWeightList) || length(twasWeightList) != length(cvResults))) {
+        abort("'twasWeightList' must be a list of the same length as 'cvResults'.")
+    }
+
+    preds <- map(cvResults, "prediction")
+    if (any(map_lgl(preds, is.null))) {
+        abort("A dataset does not contain '$prediction'.")
+    }
+    keys <- names(preds[[1L]])
+    if (is.null(keys) || anyNA(keys) || any(!nzchar(keys))) {
+        abort("cvResults$prediction must be a named list.")
+    }
+    if (length(keys) < 2L) {
+        abort("Ensemble learning requires at least 2 methods.")
+    }
+    nm <- list(
+        predNames = keys,
+        baseNames = str_remove(keys, "(_predicted|Predicted)$")
     )
+    data <- map(seq_along(preds), function(i) {
+        .ensembleDatasetMatrix(preds[[i]], Y[[i]], nm, contextIndex, i)
+    })
+    P <- do.call(rbind, map(data, "P"))
+    y <- list_c(map(data, "y"))
+    fit <- .ensembleFit(P, y, solver, alpha)
+    list(
+        methodCoef = fit$methodCoef,
+        ensembleTwasWeights = .ensembleCombineWeights(twasWeightList, fit$methodCoef),
+        methodPerformance = fit$methodPerformance
+    )
+}
+
+.ensemblePassing <- function(rsq, r2Cut) {
+    which(is.finite(rsq) & rsq >= r2Cut)
+}
+
+# Each outer fold gets its own screening and stacking fit. The final
+# ensemble's passing methods and coefficients are deliberately unused here.
+.ensembleNestedCv <- function(coll, d, r2Cut, solver, alpha, seed = NULL) {
+    ids <- rownames(d$Y)
+    sp <- coll$partition
+    fold <- sp$Fold[match(ids, sp$Sample)]
+    folds <- sort(unique(fold))
+    outer <- do.call(cbind, map(coll$preds, function(x) x[ids, 1L]))
+    inner <- map(coll$inner, function(x) {
+        if (length(x) != length(ids) * length(folds)) {
+            abort("Missing paired-fold predictions for nested CV.")
+        }
+        m <- matrix(x, ncol = length(folds))
+        m[match(ids, names(x)), , drop = FALSE]
+    })
+    pred <- set_names(rep(NA_real_, length(ids)), ids)
+    for (k in seq_along(folds)) {
+        held <- fold == folds[k]
+        y <- .cvTargets(d, sp, folds[k])[!held, 1L]
+        P <- do.call(cbind, map(inner, function(m) m[!held, k]))
+        pass <- .ensemblePassing(.ensembleRsq(P, y), r2Cut)
+        if (length(pass) < 2L || nrow(P) <= length(pass)) next
+        if (solver == "glmnet") .applySeed(seed)
+        fit <- .ensembleFit(P[, pass, drop = FALSE], y, solver, alpha)
+        pred[held] <- outer[held, pass, drop = FALSE] %*% fit$methodCoef
+    }
+    pred
 }
 
 # ---- The ensemble on summary statistics -------------------------------------
@@ -5523,374 +5519,81 @@ ensembleWeights <- function(
     )
 }
 
-# Validate the required scalar / presence constraints on the raw inputs.
-# @noRd
-#' @importFrom checkmate assertCount
-.ensembleValidateArgs <- function(cvResults, Y, contextIndex) {
-    if (is.null(cvResults)) {
-        abort("'cvResults' is required.")
-    }
-    if (is.null(Y)) {
-        abort("'Y' is required.")
-    }
-    assertCount(contextIndex, positive = TRUE)
-    invisible(NULL)
-}
-
-# Normalize single vs multi-dataset input to parallel lists. Single dataset:
-# cvResults has $prediction directly (a twasWeightsCv() output). Multi-dataset:
-# cvResults is a list of such outputs.
-# @noRd
-.ensembleNormalizeInput <- function(cvResults, Y, twasWeightList) {
-    if (!is.null(cvResults$prediction)) {
-        return(list(
-            cvResults = list(cvResults),
-            Y = list(Y),
-            twasWeightList = if (is.null(twasWeightList)) {
-                NULL
-            } else {
-                list(twasWeightList)
-            }
-        ))
-    }
-    .ensembleValidateMultiInput(cvResults, Y, twasWeightList)
-    list(cvResults = cvResults, Y = Y, twasWeightList = twasWeightList)
-}
-
-# List-consistency checks for the multi-dataset ensemble path.
-# @noRd
-.ensembleValidateMultiInput <- function(cvResults, Y, twasWeightList) {
-    if (!is.list(cvResults) || length(cvResults) == 0) {
-        msg <- glue(
-            "For multi-dataset ensemble, 'cvResults' must be a non-empty ",
-            "list of twasWeightsCv() outputs."
-        )
-        abort(msg)
-    }
-    if (!is.list(Y) || length(Y) != length(cvResults)) {
-        msg <- glue(
-            "'Y' must be a list of the same length as 'cvResults' for ",
-            "multi-dataset ensemble."
-        )
-        abort(msg)
-    }
-    if (
-        !is.null(twasWeightList) &&
-            (!is.list(twasWeightList) ||
-                length(twasWeightList) != length(cvResults))
-    ) {
-        msg <- glue(
-            "'twasWeightList' must be a list of the same length as ",
-            "'cvResults'."
-        )
-        abort(msg)
-    }
-    for (d in seq_along(cvResults)) {
-        if (is.null(cvResults[[d]]$prediction)) {
-            msg <- glue(
-                "cvResults[[{d}]] does not contain '$prediction'. ",
-                "Expected a twasWeightsCv() output."
-            )
-            abort(msg)
-        }
-    }
-    invisible(NULL)
-}
-
-# Extract + validate the method names shared across datasets. Returns
-# list(predNames, baseNames, K).
-# @noRd
-.ensembleMethodNames <- function(cvResults) {
-    predNames <- names(cvResults[[1]]$prediction)
-    if (is.null(predNames) || any(predNames == "")) {
-        msg <- glue(
-            "cvResults$prediction must be a named list (output of ",
-            "twasWeightsCv)."
-        )
-        abort(msg)
-    }
-    baseNames <- str_remove(predNames, "(_predicted|Predicted)$")
-    K <- length(baseNames)
-    if (K < 2) {
-        msg <- glue(
-            "Ensemble learning requires at least 2 methods. Found: {K}."
-        )
-        abort(msg)
-    }
-    for (d in seq_along(cvResults)) {
-        if (!identical(names(cvResults[[d]]$prediction), predNames)) {
-            pred1 <- str_flatten(predNames, ", ")
-            predD <- str_flatten(names(cvResults[[d]]$prediction), ", ")
-            msg <- glue(
-                "All cvResults must have the same method names (in ",
-                "$prediction) in the same order. Dataset 1 has: {pred1}; ",
-                "dataset {d} has: {predD}"
-            )
-            abort(msg)
-        }
-    }
-    list(predNames = predNames, baseNames = baseNames, K = K)
-}
-
-# Build the stacked prediction matrix P and observed y vector, dropping rows
-# with any NA. Returns list(P, yObs, fold, samples): each row's fold and
-# sample, both NULL unless every dataset gives them.
-# @noRd
-.ensembleStackPredictions <- function(cvResults, Y, nm, contextIndex) {
-    perDataset <- map(
-        seq_along(cvResults),
-        .ensembleDatasetRow,
-        cvResults = cvResults,
-        Y = Y,
-        nm = nm,
-        contextIndex = contextIndex
-    )
-    pMats <- map(perDataset, "P")
-    stacked <- list(
-        P = exec(rbind, !!!pMats),
-        yObs = list_c(map(perDataset, "y")),
-        fold = .ensembleAllOrNone(map(perDataset, "fold")),
-        samples = .ensembleAllOrNone(map(perDataset, "samples"))
-    )
-    .ensembleDropIncomplete(stacked, nm$K)
-}
-
-# `parts` joined, or NULL when any is NULL.
-# @noRd
-.ensembleAllOrNone <- function(parts) {
-    if (any(map_lgl(parts, is.null))) {
-        return(NULL)
-    }
-    list_c(parts)
-}
-
-# Per-dataset prediction matrix + aligned outcome. Returns list(P, y,
-# samples).
-# @noRd
+# Align each study to its own observed outcomes before pooling studies.
 .ensembleDatasetMatrix <- function(predsD, yRaw, nm, contextIndex, d) {
-    aln <- .ensembleAlignSamples(predsD, yRaw, nm$predNames, contextIndex, d)
-    list(
-        P = .ensembleBuildPd(predsD, nm, aln, contextIndex, d),
-        y = aln$yD,
-        samples = aln$samples
-    )
+    if (!identical(names(predsD), nm$predNames)) {
+        abort("All cvResults must have the same method names in the same order.")
+    }
+    if (is.matrix(yRaw) || is.data.frame(yRaw)) {
+        if (contextIndex > ncol(yRaw)) {
+            abort(glue("contextIndex exceeds number of columns in Y[[{d}]]."))
+        }
+        yRaw <- set_names(as.matrix(yRaw)[, contextIndex], rownames(yRaw))
+    }
+    ids <- rownames(predsD[[1L]])
+    ord <- seq_along(yRaw)
+    if (!is.null(ids) && !is.null(names(yRaw))) {
+        common <- intersect(ids, names(yRaw))
+        if (!length(common)) {
+            abort(glue("No common sample names between predictions and Y in dataset {d}."))
+        }
+        if (length(common) < max(length(ids), length(yRaw))) {
+            inform(glue("Dataset {d}: using {length(common)} common samples."))
+        }
+        ord <- match(common, ids)
+        yRaw <- yRaw[match(common, names(yRaw))]
+    }
+    aln <- list(predOrder = ord, nD = length(yRaw))
+    list(P = .ensembleBuildPd(predsD, nm, aln, contextIndex, d), y = as.numeric(yRaw))
 }
 
-# Each of `samples`' fold in dataset `d`'s partition, keyed by the dataset so
-# the folds of different datasets stay apart; NULL unless every sample has
-# one.
-# @noRd
-.ensembleDatasetFolds <- function(partition, samples, d) {
-    if (is.null(partition) || is.null(samples)) {
-        return(NULL)
-    }
-    fold <- partition$Fold[match(samples, partition$Sample)]
-    if (anyNA(fold)) {
-        return(NULL)
-    }
-    str_c(d, "\r", fold)
-}
-
-# Align prediction rows to the outcome, by sample name when available else
-# positionally. Returns list(yD, predOrder, nD).
-# @noRd
-.ensembleAlignSamples <- function(predsD, yRaw, predNames, contextIndex, d) {
-    predSamples <- rownames(predsD[[predNames[1]]])
-    yNames <- if (is.matrix(yRaw) || is.data.frame(yRaw)) {
-        rownames(yRaw)
-    } else {
-        names(yRaw)
-    }
-    if (!is.null(predSamples) && !is.null(yNames)) {
-        return(.ensembleAlignByName(predSamples, yNames, yRaw, contextIndex, d))
-    }
-    .ensembleAlignPositional(yRaw, contextIndex, d, predSamples)
-}
-
-# Name-based alignment over the intersection of sample names.
-# @noRd
-.ensembleAlignByName <- function(predSamples, yNames, yRaw, contextIndex, d) {
-    common <- intersect(predSamples, yNames)
-    if (length(common) == 0) {
-        msg <- glue(
-            "No common sample names between predictions and Y in ",
-            "dataset {d}."
-        )
-        abort(msg)
-    }
-    if (
-        length(common) < length(predSamples) ||
-            length(common) < length(yNames)
-    ) {
-        nCommon <- length(common)
-        nPred <- length(predSamples)
-        nY <- length(yNames)
-        msg <- glue(
-            "Dataset {d}: using {nCommon} common samples ",
-            "(predictions: {nPred}, Y: {nY})."
-        )
-        inform(msg)
-    }
-    yD <- if (is.matrix(yRaw) || is.data.frame(yRaw)) {
-        .ensembleCheckContextIndex(contextIndex, ncol(yRaw), d)
-        as.numeric(as.matrix(yRaw)[match(common, yNames), contextIndex])
-    } else {
-        as.numeric(yRaw[match(common, yNames)])
-    }
-    list(
-        yD = yD,
-        predOrder = match(common, predSamples),
-        nD = length(common),
-        samples = common
-    )
-}
-
-# Positional alignment fallback (no sample names on one side). The samples are
-# the predictions' own names, when they have them.
-# @noRd
-.ensembleAlignPositional <- function(yRaw, contextIndex, d, predSamples) {
-    yD <- if (is.matrix(yRaw) || is.data.frame(yRaw)) {
-        .ensembleCheckContextIndex(contextIndex, ncol(yRaw), d)
-        as.numeric(as.matrix(yRaw)[, contextIndex])
-    } else {
-        as.numeric(yRaw)
-    }
-    list(
-        yD = yD,
-        predOrder = seq_len(length(yD)),
-        nD = length(yD),
-        samples = predSamples[seq_len(length(yD))]
-    )
-}
-
-# Guard: contextIndex must not exceed the outcome's column count.
-# @noRd
-.ensembleCheckContextIndex <- function(contextIndex, ncolY, d) {
-    if (contextIndex > ncolY) {
-        msg <- glue(
-            "contextIndex ({contextIndex}) exceeds number of columns in ",
-            "Y[[{d}]] ({ncolY})."
-        )
-        abort(msg)
-    }
-    invisible(NULL)
-}
-
-# One method's aligned prediction column for dataset `d`.
-# @noRd
-.ensemblePredColumn <- function(k, predsD, nm, aln, contextIndex, d) {
-    methodName <- nm$predNames[k]
-    predMat <- predsD[[methodName]]
-    pCol <- if (is.matrix(predMat)) {
-        predMat[aln$predOrder, contextIndex]
-    } else {
-        as.numeric(predMat)[aln$predOrder]
-    }
-    if (length(pCol) != aln$nD) {
-        nCol <- length(pCol)
-        nAligned <- aln$nD
-        msg <- glue(
-            "Prediction length for method '{methodName}' in dataset ",
-            "{d} ({nCol}) does not match number of aligned samples ",
-            "({nAligned})."
-        )
-        abort(msg)
-    }
-    pCol
-}
-
-# Assemble one dataset's (samples x methods) prediction matrix.
-# @noRd
 .ensembleBuildPd <- function(predsD, nm, aln, contextIndex, d) {
-    cols <- map(
-        seq_along(nm$predNames),
-        .ensemblePredColumn,
-        predsD = predsD,
-        nm = nm,
-        aln = aln,
-        contextIndex = contextIndex,
-        d = d
-    )
-    matrix(
-        unname(list_c(cols)),
-        nrow = aln$nD,
-        ncol = nm$K,
-        dimnames = list(NULL, nm$baseNames)
-    )
+    cols <- map(nm$predNames, function(key) {
+        p <- predsD[[key]]
+        p <- if (is.matrix(p)) {
+            p[aln$predOrder, contextIndex]
+        } else {
+            as.numeric(p)[aln$predOrder]
+        }
+        if (length(p) != aln$nD) {
+            abort(glue("Prediction length for method '{key}' in dataset {d} ",
+                       "does not match number of aligned samples."))
+        }
+        as.numeric(p)
+    })
+    matrix(list_c(cols), nrow = aln$nD, dimnames = list(NULL, nm$baseNames))
 }
 
-# Drop the rows of `stacked` with any NA prediction/outcome; error when too
-# few remain.
-# @noRd
-.ensembleDropIncomplete <- function(stacked, K) {
-    complete <- complete.cases(stacked$P, stacked$yObs)
-    nDropped <- sum(!complete)
-    if (nDropped > 0) {
-        msg <- glue(
-            "Dropping {nDropped} observation(s) with NA predictions or ",
-            "outcomes."
-        )
-        inform(msg)
+# Both the final model and each outer training set fit the same stack.
+.ensembleFit <- function(P, y, solver, alpha) {
+    ok <- complete.cases(P, y)
+    if (!all(ok)) {
+        inform(glue("Dropping {sum(!ok)} observation(s) with NA predictions or outcomes."))
+        P <- P[ok, , drop = FALSE]
+        y <- y[ok]
     }
-    if (sum(complete) < K + 1) {
-        nComplete <- sum(complete)
-        nNeed <- K + 1
-        msg <- glue(
-            "Too few complete observations ({nComplete}) for {K} methods. ",
-            "Need at least {nNeed}."
-        )
-        abort(msg)
+    if (nrow(P) <= ncol(P)) {
+        abort(glue("Too few complete observations ({nrow(P)}) for {ncol(P)} methods."))
     }
-    list(
-        P = stacked$P[complete, , drop = FALSE],
-        yObs = stacked$yObs[complete],
-        fold = stacked$fold[complete],
-        samples = stacked$samples[complete]
-    )
+    valid <- apply(P, 2, sd) > .Machine$double.eps
+    if (!any(valid)) abort("All methods have zero-variance predictions.")
+    zeta <- set_names(numeric(ncol(P)), colnames(P))
+    if (sum(valid) == 1L) {
+        inform(glue(
+            "Only one method ('{colnames(P)[valid]}') has non-zero variance ",
+            "predictions. Assigning it full weight."
+        ))
+        zeta[valid] <- 1
+    } else {
+        zeta[valid] <- .ensembleSolveValid(P[, valid, drop = FALSE], y, solver, alpha)
+    }
+    list(methodCoef = zeta, methodPerformance = .ensembleRsq(P, y))
 }
 
-# Solve for the method-combination coefficients zeta (length K), routing through
-# the requested solver over the non-degenerate methods.
-# @noRd
-.ensembleSolveZeta <- function(P, yObs, methodSds, nm, solver, alpha) {
-    validMethods <- methodSds > .Machine$double.eps
-    nValid <- sum(validMethods)
-    if (nValid < 1) {
-        msg <- glue(
-            "All methods have zero-variance predictions. Cannot compute ",
-            "ensemble. This typically means all methods returned zero ",
-            "weights - check that the input data has sufficient signal."
-        )
-        abort(msg)
-    }
-    if (nValid == 1) {
-        return(.ensembleSingleMethodZeta(validMethods, nm$baseNames, nm$K))
-    }
-    zetaValid <- .ensembleSolveValid(
-        P[, validMethods, drop = FALSE],
-        yObs,
-        solver,
-        alpha
-    )
-    zeta <- replace(rep(0, nm$K), validMethods, zetaValid)
-    set_names(zeta, nm$baseNames)
+.ensembleRsq <- function(P, y) {
+    set_names(as.numeric(suppressWarnings(cor(P, y)^2)), colnames(P))
 }
 
-# Degenerate case: a single signal-bearing method takes full weight.
-# @noRd
-.ensembleSingleMethodZeta <- function(validMethods, baseNames, K) {
-    zeta <- set_names(replace(rep(0, K), validMethods, 1), baseNames)
-    methodName <- baseNames[validMethods]
-    msg <- glue(
-        "Only one method ('{methodName}') has non-zero variance ",
-        "predictions. Assigning it full weight."
-    )
-    inform(msg)
-    zeta
-}
-
-# Dispatch the valid-method coefficient solve to the chosen solver.
-# @noRd
 .ensembleSolveValid <- function(Pvalid, yObs, solver, alpha) {
     # Fit an intercept using only the training rows for this solve.
     # The held-out predictions remain weighted genetic scores.
@@ -5906,81 +5609,21 @@ ensembleWeights <- function(
     )
 }
 
-# Per-method out-of-sample R^2 (NA for zero-variance methods).
-# @noRd
-.ensembleMethodRsq <- function(P, yObs, methodSds, baseNames, K) {
-    set_names(
-        map_dbl(
-            seq_len(K),
-            .ensembleMethodR2,
-            methodSds = methodSds,
-            yObs = yObs,
-            P = P
-        ),
-        baseNames
-    )
-}
-
-# Combine the per-method TWAS weight matrices (from the first dataset) using the
-# fitted coefficients zeta. Returns NULL when no weights are supplied/matched.
-# @noRd
-.ensembleCombineWeights <- function(twasWeightList, baseNames, zeta, K) {
-    if (is.null(twasWeightList)) {
+# Combine the first study's SNP weights in the fitted method order.
+.ensembleCombineWeights <- function(twasWeightList, zeta) {
+    if (is.null(twasWeightList)) return(NULL)
+    w <- twasWeightList[[1L]]
+    if (!is.list(w) || !length(w)) {
+        warn("twasWeightList[[1]] is empty or not a list; skipping weight combination.")
         return(NULL)
     }
-    wtList <- twasWeightList[[1]]
-    if (!is.list(wtList) || length(wtList) == 0) {
-        msg <- glue(
-            "twasWeightList[[1]] is empty or not a list; skipping weight ",
-            "combination."
-        )
-        warn(msg)
-        return(NULL)
-    }
-    wtKeys <- str_c(baseNames, "_weights")
-    matched <- is_in(wtKeys, names(wtList))
+    keys <- str_c(names(zeta), "_weights")
+    matched <- is_in(keys, names(w))
     if (!any(matched)) {
-        keyExamples <- str_flatten(wtKeys[seq_len(min(3, K))], ", ")
-        msg <- glue(
-            "No matching weight keys found in twasWeightList. Expected keys ",
-            "like: {keyExamples}"
-        )
-        warn(msg)
+        warn("No matching weight keys found in twasWeightList.")
         return(NULL)
     }
-    .ensembleAccumulateWeights(wtList, wtKeys, matched, zeta)
-}
-
-# Coerce a weight vector/matrix to a (variants x contexts) matrix, a vector's
-# names becoming its rownames.
-# @noRd
-.ensembleAsMatrix <- function(w) {
-    if (is.matrix(w)) {
-        return(w)
-    }
-    matrix(w, ncol = 1, dimnames = list(names(w), NULL))
-}
-
-# One method's zeta-scaled contribution, in the first method's variant order
-# (`ids`), or NULL when its weight matrix does not line up with the first
-# one's shape.
-# @noRd
-.ensembleWeightTerm <- function(i, wtList, wtKeys, zeta, shape, ids) {
-    wMat <- .ensembleAlignWeights(
-        .ensembleAsMatrix(wtList[[wtKeys[i]]]),
-        ids,
-        wtKeys[i]
-    )
-    if (!identical(dim(wMat), shape)) {
-        wtKey <- wtKeys[i]
-        msg <- glue(
-            "Weight matrix for '{wtKey}' has inconsistent dimensions; ",
-            "skipping."
-        )
-        warn(msg)
-        return(NULL)
-    }
-    zeta[i] * wMat
+    .ensembleAccumulateWeights(w, keys, matched, zeta)
 }
 
 # `wMat` in the variant order `ids`, when both name their variants: adding
@@ -6004,33 +5647,19 @@ ensembleWeights <- function(
 # Zeta-weighted sum of the matched weight matrices; univariate -> named vector.
 # @noRd
 .ensembleAccumulateWeights <- function(wtList, wtKeys, matched, zeta) {
-    firstWt <- .ensembleAsMatrix(wtList[[wtKeys[which(matched)[1]]]])
-    shape <- dim(firstWt)
-    # The ensemble is the sum of the scaled contributions, so it is a fold
-    # over them rather than a matrix added into repeatedly.
-    ensembleTwasWt <- reduce(
-        compact(map(
-            which(matched),
-            .ensembleWeightTerm,
-            wtList = wtList,
-            wtKeys = wtKeys,
-            zeta = zeta,
-            shape = shape,
-            ids = rownames(firstWt)
-        )),
-        `+`,
-        .init = matrix(
-            0,
-            nrow = nrow(firstWt),
-            ncol = ncol(firstWt),
-            dimnames = dimnames(firstWt)
-        )
-    )
-    # For the univariate case, return as a named vector.
-    if (ncol(ensembleTwasWt) == 1) {
-        return(set_names(as.numeric(ensembleTwasWt), rownames(ensembleTwasWt)))
+    first <- as.matrix(wtList[[wtKeys[which(matched)[1L]]]])
+    out <- matrix(0, nrow(first), ncol(first), dimnames = dimnames(first))
+    for (i in which(matched)) {
+        key <- wtKeys[i]
+        w <- .ensembleAlignWeights(as.matrix(wtList[[key]]), rownames(first), key)
+        if (!identical(dim(w), dim(first))) {
+            warn(glue("Weight matrix for '{key}' has inconsistent dimensions; skipping."))
+            next
+        }
+        out <- out + zeta[i] * w
     }
-    ensembleTwasWt
+    if (ncol(out) == 1L) return(set_names(as.numeric(out), rownames(out)))
+    out
 }
 
 # ---- map/apply helpers (lambda-free callbacks) ---------------------------
@@ -6191,13 +5820,15 @@ ensembleWeights <- function(
     work,
     data,
     genotypeFilter,
-    residualizationParam
+    residualizationParam,
+    nested = FALSE
 ) {
     jointResult <- .qtlRunWork(
         work,
         data,
         genotypeFilter,
-        residualizationParam
+        residualizationParam,
+        nested = nested
     )
     if (is.null(jointResult)) {
         msg <- glue(
@@ -6220,32 +5851,6 @@ ensembleWeights <- function(
 # @noRd
 .twasCacheLookupTok <- function(tk, twasWeights, st, ctx, tr) {
     .twasCacheLookup(twasWeights, st, ctx, tr, tk)
-}
-
-# The stacked prediction/observed matrix for ensemble dataset `d`.
-# @noRd
-.ensembleDatasetRow <- function(d, cvResults, Y, nm, contextIndex) {
-    m <- .ensembleDatasetMatrix(
-        cvResults[[d]]$prediction,
-        Y[[d]],
-        nm,
-        contextIndex,
-        d
-    )
-    list_assign(
-        m,
-        fold = .ensembleDatasetFolds(
-            cvResults[[d]]$samplePartition,
-            m$samples,
-            d
-        )
-    )
-}
-
-# Out-of-sample R^2 for ensemble method `k` (NA for a zero-variance method).
-# @noRd
-.ensembleMethodR2 <- function(k, methodSds, yObs, P) {
-    if (methodSds[k] > 0) cor(yObs, P[, k])^2 else NA_real_
 }
 
 # TRUE when a per-region cvResult element carries a sample partition.
@@ -6343,7 +5948,11 @@ setClass(
 #'
 #'   \code{enabled} defaults to \code{FALSE} because
 #'   \code{\link{CrossValidationParam}} defaults to no folds. To get an
-#'   ensemble on individual-level data, ask for both.
+#'   ensemble on individual-level data, ask for both. To evaluate it, set
+#'   \code{nested = TRUE} in \code{\link{CrossValidationParam}}. Each outer
+#'   fold uses only its own training samples to select methods and fit the
+#'   stack. Fewer than two qualifying methods leave that fold's predictions
+#'   missing. Only complete predictions receive ensemble metrics.
 #'
 #'   Summary statistics have no samples to hold out, so there each method is
 #'   refit on training parts of the statistics drawn from the LD, and scored
