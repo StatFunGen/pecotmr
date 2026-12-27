@@ -257,7 +257,7 @@ test_that(".runJointCell: cross-context FM uses the per-fold mr.mash prior", {
             mvPriorCv = NULL,
             BPPARAM = BiocParallel::SerialParam(),
             seed = NULL,
-            nested = NULL
+            nestedData = NULL
         ) {
             captured <<- list(
                 mvPriorCv = mvPriorCv,
@@ -1276,6 +1276,32 @@ test_that(".twasEnsembleLayer: 2+ passing methods -> per-condition ensembles", {
     coef <- cvResult(ens[[1L]])$methodCoef
     expect_true(all(coef >= -1e-8))
     expect_equal(sum(coef), 1, tolerance = 1e-6)
+})
+
+test_that("the final glmnet stack also respects the pipeline seed", {
+    g <- .je_ensGroup(n = 100L, nCond = 1L)
+    rows <- list(a = .je_ensEntries(g, 0.8), b = .je_ensEntries(g, 0.7))
+    cfg <- list(ensembleParam = EnsembleParam(solver = "glmnet"), seed = 18L)
+    fit <- function() pecotmr:::.twasEnsembleLayer(g, rows, cfg)[[1L]]
+    before <- .GlobalEnv$.Random.seed
+    w <- weights(fit())
+    expect_length(w, 3L)
+    expect_identical(.GlobalEnv$.Random.seed, before)
+    expect_identical(weights(fit()), w)
+})
+
+test_that("seeded group folds agree with CV after variant subsampling", {
+    g <- .je_ensGroup(nCond = 1L)
+    cv <- CrossValidationParam(folds = 4, maxVariants = 2)
+    cfg <- list(crossValidationParam = cv, seed = 11L)
+    expected <- twasWeightsCv(
+        .jgX(g), .jgY(g), fold = 4L, maxNumVariants = 2L,
+        seed = cfg$seed, verbose = 0
+    )
+    expect_identical(
+        pecotmr:::.twasGroupPartition(g, cfg, list()),
+        expected$samplePartition
+    )
 })
 
 test_that("single-fold predictions train the ensemble without scoring it", {
@@ -4158,7 +4184,7 @@ test_that(".jointCvPartition rejects a partition conflicting with the CV's", {
 test_that(".twasEnsembleCollect gives empty parts when no token contributes", {
     # No tokens means nothing to gather, which is empty containers of the
     # right shape rather than NULL.
-    out <- pecotmr:::.twasEnsembleCollect(NULL, list(), character(0))
+    out <- pecotmr:::.twasEnsembleCollect(NULL, list())
     expect_identical(out$preds, list())
     expect_identical(out$wts, list())
     expect_identical(out$rsq, c())

@@ -2879,7 +2879,8 @@ setMethod(
     }
     designs <- .qtlPhenoDesigns(x, contexts, residualizationParam)
     designs <- map(
-        designs, .qtlHandleCovariateNa,
+        designs,
+        .qtlHandleCovariateNa,
         action = residualizationParam$covariateNaAction
     )
     Yraw <- .qtlResidPhenoY(
@@ -2892,7 +2893,7 @@ setMethod(
     .qtlResidPerContext(
         contexts,
         Yraw = Yraw,
-        designs = designs,
+        designs = .qtlDesignsByContext(designs, contexts),
         x = x,
         outlierAction = phenotypeFilter$outlierAction,
         outlierPvalThreshold = phenotypeFilter$outlierPvalThreshold,
@@ -2954,21 +2955,20 @@ setMethod(
     residualizationParam$covariateScope %||% "perOutcome"
 }
 
-# Each requested context's phenotype design, keyed by context: that context's
-# own, or under the "union" scope the one design of them all. The selections
-# are resolved once for every context, so a list keyed by all of them serves
-# each.
+# One raw design per context, or a single design for their union so an
+# ordinary fit only handles missing values once.
 # @noRd
 .qtlPhenoDesigns <- function(x, contexts, residualizationParam) {
     settings <- .qtlDesignSettings(x, contexts, residualizationParam)
-    if (identical(.qtlCovariateScope(residualizationParam), "union")) {
-        design <- .qtlDesignOf(contexts, x, settings)
-        return(set_names(rep(list(design), length(contexts)), contexts))
-    }
-    set_names(
-        map(contexts, .qtlDesignOf, x = x, settings = settings),
-        contexts
-    )
+    scope <- .qtlCovariateScope(residualizationParam)
+    groups <- if (identical(scope, "union")) list(contexts) else contexts
+    map(groups, .qtlDesignOf, x = x, settings = settings)
+}
+
+# Key designs by context, sharing the union design across all contexts.
+# @noRd
+.qtlDesignsByContext <- function(designs, contexts) {
+    set_names(rep_len(designs, length(contexts)), contexts)
 }
 
 # The design genotypes are regressed on: the genotype covariates and the

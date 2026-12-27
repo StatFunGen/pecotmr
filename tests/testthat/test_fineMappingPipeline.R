@@ -5792,7 +5792,7 @@ test_that(".fmMergeEntries keeps a merged cross-validation-only row fit-free", {
 test_that(".fmCacheForRun reuses only rows that carry what the run asks for", {
     vid <- "chr1:100:A:G"
     tl <- tibble::tibble(variant_id = vid, pip = 0.5)
-    cv <- list(samplePartition = data.frame(Sample = "s1", Fold = 1L))
+    cv <- list(samplePartition = data.frame(Sample = letters[1:3], Fold = 1:3))
     cache <- QtlFineMappingResult(
         studyName = rep("s", 3L),
         context = rep("c", 3L),
@@ -5810,6 +5810,7 @@ test_that(".fmCacheForRun reuses only rows that carry what the run asks for", {
     }
     expect_equal(kept(CrossValidationParam()), c("fullCv", "full"))
     expect_equal(kept(CrossValidationParam(folds = 3)), "fullCv")
+    expect_length(kept(CrossValidationParam(folds = 4)), 0L)
     expect_equal(
         kept(CrossValidationParam(folds = 3, fitFullData = FALSE)),
         c("fullCv", "cvOnly")

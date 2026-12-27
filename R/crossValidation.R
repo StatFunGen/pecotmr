@@ -69,7 +69,7 @@ NULL
         return(NULL)
     }
     tbl <- samplePartition |>
-        arrange(.data$Sample, .data$Fold) |>
+        arrange(as.character(.data$Sample), .data$Fold) |>
         mutate(.key = str_c(.data$Sample, "=", .data$Fold)) |>
         pull(".key")
     rlang::hash(tbl)
@@ -84,12 +84,20 @@ NULL
 
 # Single-fold predictions cannot substitute for leave-two-folds-out scores.
 .cvMatches <- function(cv, cfg) {
-    if (is.null(cv)) return(FALSE)
-    if (!isTRUE(cfg$nested)) return(!length(cv$inner))
     sp <- cv$samplePartition
-    length(cv$inner) > 0L && n_distinct(sp$Fold) == cfg$folds &&
-        (is.null(cfg$samplePartition) ||
-            identical(.cvPartitionKey(sp), .cvPartitionKey(cfg$samplePartition)))
+    if (is.null(sp) || (length(cv$inner) > 0L) != isTRUE(cfg$nested)) {
+        return(FALSE)
+    }
+    if (is.null(cfg$samplePartition)) {
+        return(n_distinct(sp$Fold) == cfg$folds)
+    }
+    if (isTRUE(cfg$nested) && n_distinct(sp$Fold) != cfg$folds) return(FALSE)
+    identical(.cvPartitionKey(sp), .cvPartitionKey(cfg$samplePartition))
+}
+
+# Index by sample name even when the partition stores IDs as a factor.
+.cvFoldsBySample <- function(partition, ids) {
+    partition$Fold[match(ids, partition$Sample)]
 }
 
 # Hold out one or two folds, drop constant training columns, then predict
@@ -101,8 +109,8 @@ NULL
     samplePartition <- cv$samplePartition
     verbose <- cv$verbose
     if (verbose >= 1) {
-        msg <- glue("  CV fold {paste(j, collapse = '+')}/{length(cv$foldIds)} ...")
-        inform(msg)
+        id <- paste(j, collapse = "+")
+        inform(glue("  CV fold {id}/{length(cv$foldIds)} ..."))
     }
     testIds <- samplePartition$Sample[samplePartition$Fold %in% j]
     isTest <- is_in(rownames(X), testIds)
@@ -110,9 +118,9 @@ NULL
         return(list(preds = list(), fits = list()))
     }
     trainRows <- !isTest
-    if (!is.null(cv$nested)) {
+    if (!is.null(cv$nestedData)) {
         # Fit all nuisance parameters on the training rows of this split.
-        d <- cv$nested
+        d <- cv$nestedData
         if (sum(trainRows) < 2L) {
             abort("Nested CV needs at least two training samples per split.")
         }
@@ -135,7 +143,7 @@ NULL
     Xtr <- trainAll[, keep, drop = FALSE]
     ff <- cv$fitFold(Xtr, Ytr, j, cv$fitFoldCtx)
     preds <- map(ff$weights, .cvFoldPrediction, Xte = Xte)
-    if (isTRUE(cv$nested$scale)) {
+    if (isTRUE(cv$nestedData$scale)) {
         preds <- map(preds, function(p) if (!is.null(p)) sweep(p, 2, sy, "*"))
     }
     if (length(j) == 2L) {
@@ -164,12 +172,13 @@ NULL
     if (is.null(dosage)) abort("Nested CV requires unadjusted genotypes.")
     rownames(Y) <- ids
     rp <- cv$residualizationParam
-    designs <- .qtlPhenoDesigns(cv$data, unique(context), rp)
+    contexts <- unique(context)
+    designs <- .qtlPhenoDesigns(cv$data, contexts, rp)
     list(
         X = dosage[ids, colnames(X), drop = FALSE],
         Y = Y,
-        pheno = designs[context],
-        geno = .qtlGenoDesign(cv$data, unique(context), rp),
+        pheno = .qtlDesignsByContext(designs, contexts)[context],
+        geno = .qtlGenoDesign(cv$data, contexts, rp),
         scale = .qtlScaleResiduals(rp)
     )
 }
@@ -197,7 +206,9 @@ NULL
 .cvAdjustY <- function(d, trainRows, center = TRUE) {
     Y <- d$Y
     for (i in seq_len(ncol(Y))) {
-        Y[, i] <- .cvAdjust(Y[, i, drop = FALSE], d$pheno[[i]], trainRows, center)
+        Y[, i] <- .cvAdjust(
+            Y[, i, drop = FALSE], d$pheno[[i]], trainRows, center
+        )
     }
     Y
 }
@@ -206,7 +217,7 @@ NULL
 .cvTargets <- function(d, partition, exclude = NULL) {
     Y <- d$Y
     if (all(map_lgl(d$pheno, is.null))) return(Y)
-    fold <- partition$Fold[match(rownames(Y), partition$Sample)]
+    fold <- .cvFoldsBySample(partition, rownames(Y))
     for (f in setdiff(unique(fold), exclude)) {
         adjusted <- .cvAdjustY(d, !fold %in% c(f, exclude), center = FALSE)
         Y[fold == f, ] <- adjusted[fold == f, ]
@@ -252,13 +263,13 @@ NULL
     verbose = 1,
     seed = NULL,
     keepFoldWeights = FALSE,
-    nested = NULL
+    nestedData = NULL
 ) {
     fitRetention <- arg_match(fitRetention)
     .applySeed(seed)
     prep <- .cvPrepareData(X, Y, fold, verbose)
     X <- .cvSubsampleVariants(
-        nested$X %||% prep$X, maxNumVariants, variantsToKeep, verbose
+        nestedData$X %||% prep$X, maxNumVariants, variantsToKeep, verbose
     )
     Y <- prep$Y
     samplePartition <- .cvResolvePartition(
@@ -269,22 +280,23 @@ NULL
     )
     foldIds <- sort(unique(samplePartition$Fold))
     splits <- foldIds
-    if (!is.null(nested)) {
-        nested$X <- NULL
+    if (!is.null(nestedData)) {
+        nestedData$X <- NULL
         if (!is.null(fitFoldCtx$mvPriorCv) ||
             !is.null(fitFoldCtx$dataDrivenPriorMatricesCv) ||
             length(fitFoldCtx$foldWeights)) {
-            abort("Single-fold priors or weights cannot be used for paired folds.")
+            abort("Single-fold priors or weights cannot score paired folds.")
         }
         if (length(foldIds) < 3L || length(foldIds) != fold ||
             anyNA(samplePartition$Fold) ||
             anyDuplicated(samplePartition$Sample) ||
             !setequal(samplePartition$Sample, rownames(Y))) {
-            abort("Nested CV needs a complete partition into at least three folds.")
+            abort("Nested CV needs a complete partition of at least 3 folds.")
         }
-        colnames(nested$Y) <- colnames(Y)
-        Y <- .cvTargets(nested, samplePartition)
-        splits <- c(as.list(foldIds), utils::combn(foldIds, 2L, simplify = FALSE))
+        colnames(nestedData$Y) <- colnames(Y)
+        Y <- .cvTargets(nestedData, samplePartition)
+        pairs <- utils::combn(foldIds, 2L, simplify = FALSE)
+        splits <- c(as.list(foldIds), pairs)
     }
     st <- proc.time()
     cvState <- list(
@@ -298,19 +310,22 @@ NULL
         keepFoldWeights = keepFoldWeights,
         verbose = verbose,
         rngSeed = seed,
-        nested = nested
+        nestedData = nestedData
     )
     results <- .cvRunFolds(splits, cvState, BPPARAM)
     out <- .cvOutput(cvState, results[seq_along(foldIds)], st)
-    if (!is.null(nested)) {
+    if (!is.null(nestedData)) {
         # A fit excluding i and j predicts j for outer i and i for outer j.
         # Stack one sample-by-condition block per outer fold for the FM handoff.
+        foldByRow <- .cvFoldsBySample(samplePartition, rownames(Y))
         out$inner <- imap(out$prediction, function(pred, key) {
             mk <- str_remove(key, "_predicted$")
             blocks <- map(foldIds, function(i) {
-                use <- map_lgl(splits, function(pair) length(pair) == 2L && i %in% pair)
+                use <- map_lgl(splits, function(pair) {
+                    length(pair) == 2L && i %in% pair
+                })
                 block <- .cvPredMatrix(mk, results[use], Y)
-                block[samplePartition$Sample[samplePartition$Fold == i], ] <- NA_real_
+                block[foldByRow == i, ] <- NA_real_
                 block
             })
             exec(rbind, !!!blocks)

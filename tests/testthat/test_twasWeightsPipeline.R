@@ -1852,6 +1852,49 @@ test_that("twasWeightsPipeline: a partial cache hit fits only the rest", {
     expect_equal(enetCalls, 1L) # cache miss -> fit
 })
 
+.tp_lassoCv <- function(qd, cached = NULL, ...) {
+    twasWeightsPipeline(
+        qd, methods = "lasso", twasWeights = cached,
+        crossValidationParam = CrossValidationParam(...),
+        cisWindow = 1000L, verbose = 0
+    )
+}
+
+test_that("a nested CV-only cache still needs a full-data fit", {
+    local_mocked_bindings(
+        .handleDosage = .tp_mockExtractor(), .package = "pecotmr"
+    )
+    .tp_mockClosedForm()
+    qd <- .tp_makeQtlDataset(traits = "ENSG_A")
+    only <- .tp_lassoCv(qd, folds = 3, nested = TRUE, fitFullData = FALSE)
+    expect_length(weights(only), 0L)
+    full <- .tp_lassoCv(
+        qd, only, folds = 3, nested = TRUE,
+        samplePartition = cvResult(only)$samplePartition
+    )
+    expect_length(weights(full), 20L)
+    expect_length(cvResult(full)$inner, 3 * 40)
+})
+
+test_that("ordinary CV replaces cached predictions when the folds change", {
+    local_mocked_bindings(
+        .handleDosage = .tp_mockExtractor(), .package = "pecotmr"
+    )
+    .tp_mockClosedForm()
+    qd <- .tp_makeQtlDataset(traits = "ENSG_A")
+    three <- .tp_lassoCv(qd, folds = 3)
+    four <- .tp_lassoCv(qd, three, folds = 4)
+    expect_length(unique(cvResult(four)$samplePartition$Fold), 4L)
+    moved <- cvResult(four)$samplePartition
+    moved$Fold <- c(moved$Fold[-1L], moved$Fold[1L])
+    fresh <- .tp_lassoCv(qd, folds = 4, samplePartition = moved)
+    resumed <- .tp_lassoCv(qd, four, folds = 4, samplePartition = moved)
+    expect_identical(cvResult(resumed), cvResult(fresh))
+    expect_false(identical(
+        cvResult(four)$predictions, cvResult(resumed)$predictions
+    ))
+})
+
 test_that("twasWeightsPipeline(QtlSumStats): cache hit on a per-tuple basis", {
     ss <- .tp_makeQtlSumStats()
     cached <- TwasWeights(
@@ -2152,7 +2195,9 @@ test_that("nested CV requires raw genotypes and complete expression", {
 })
 
 test_that("nested TWAS fits a method without a fine-mapping handoff", {
-    local_mocked_bindings(.handleDosage = .tp_mockExtractor(), .package = "pecotmr")
+    local_mocked_bindings(
+        .handleDosage = .tp_mockExtractor(), .package = "pecotmr"
+    )
     .tp_mockClosedForm()
     tw <- twasWeightsPipeline(
         .tp_makeQtlDataset(traits = "ENSG_A"), methods = "lasso",
@@ -2164,6 +2209,41 @@ test_that("nested TWAS fits a method without a fine-mapping handoff", {
     ))
     expect_length(cv$inner, 3 * 40)
     expect_true(all(is.finite(cv$predictions)))
+})
+
+test_that("nested TWAS shares random folds without a seed or partition", {
+    .tp_mockClosedForm()
+    local_mocked_bindings(
+        .handleDosage = .tp_mockExtractor(),
+        enetWeights = function(X, y, ...) matrix(1, ncol(X), NCOL(y)),
+        .package = "pecotmr"
+    )
+    qd <- .tp_makeQtlDataset(traits = "ENSG_A")
+    run <- function(cache = NULL) {
+        twasWeightsPipeline(
+            qd, methods = c("enet", "lasso"), twasWeights = cache,
+            crossValidationParam = CrossValidationParam(
+                folds = 3, nested = TRUE
+            ),
+            ensembleParam = EnsembleParam(enabled = TRUE, r2Threshold = 0),
+            cisWindow = 1000L, verbose = 0
+        )
+    }
+    tw <- run()
+    cv <- function(m) cvResult(tw, "study1", "brain", "ENSG_A", m)
+    folds <- cv("lasso")$samplePartition
+    expect_identical(cv("enet")$samplePartition, folds)
+    ensemble <- cv("ensemble")
+    expect_identical(ensemble$samplePartition, folds)
+    expect_length(ensemble$predictions, 40L)
+    expect_true(all(is.finite(ensemble$predictions)))
+
+    # The cached method comes second. Both methods must use its folds.
+    folds$Fold <- c(folds$Fold[-1L], folds$Fold[1L])
+    old <- .tp_lassoCv(qd, folds = 3, nested = TRUE, samplePartition = folds)
+    tw <- run(old)
+    expect_identical(cv("enet")$samplePartition, folds)
+    expect_identical(cv("lasso")$inner, cvResult(old)$inner)
 })
 
 test_that("TWAS reuses nested SuSiE predictions, including the inner folds", {

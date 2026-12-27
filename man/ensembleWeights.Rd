@@ -99,6 +99,7 @@ zero) are excluded from the optimization and assigned \eqn{\zeta_k = 0}.
 
 This function trains the ensemble. To evaluate it on held-out samples,
 use \code{\link{twasWeightsPipeline}} with
+\code{EnsembleParam(enabled = TRUE)} and
 \code{CrossValidationParam(folds = 5, nested = TRUE)}. Each outer fold
 is excluded from both the base fits and the choice of methods and weights.
 

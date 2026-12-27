@@ -464,11 +464,11 @@ setMethod(
     cv <- .fmWeightsCv(
         Xc,
         Yc,
-        nested = args$nested,
         "fsusie",
         args$methodArgs,
         cvFolds,
         samplePartition = cfg$crossValidationParam$samplePartition,
+        nestedData = args$nestedData,
         coverage = cfg$credibleSetParam$coverage,
         pos = .jgTraitPos(group),
         verbose = verbose,
@@ -716,7 +716,7 @@ setMethod(
         samplePartition = sp,
         coverage = cfg$credibleSetParam$coverage,
         verbose = verbose,
-        nested = args$nested,
+        nestedData = args$nestedData,
         mvPrior = mvPrior,
         mvPriorCv = mvPriorCv,
         BPPARAM = cv$BPPARAM %||% SerialParam(),
@@ -2012,7 +2012,8 @@ setMethod(
     if (!.jointTwasCvRequested(cfg$crossValidationParam$weightMethods, token)) {
         return(TRUE)
     }
-    if (!isTRUE(cfg$crossValidationParam$nested) && !is.null(W) && all(W == 0)) {
+    if (!isTRUE(cfg$crossValidationParam$nested) &&
+        !is.null(W) && all(W == 0)) {
         # A method whose weights are all zero contributes nothing to
         # cross-validation, and dropping it silently made an empty ensemble
         # look like a modelling result.
@@ -2047,10 +2048,10 @@ setMethod(
     } else {
         cv$maxVariants
     }
-    run <- if (is.null(args$nested)) twasWeightsCv else .twasWeightsCvImpl
+    run <- if (is.null(args$nestedData)) twasWeightsCv else .twasWeightsCvImpl
     exec(
         run, Xc, Yc,
-        !!!compact(list(nested = args$nested)),
+        !!!compact(list(nestedData = args$nestedData)),
         fold = cvFolds,
         samplePartitions = args$samplePartition %||% cv$samplePartition,
         weightMethods = wm,
@@ -3776,8 +3777,7 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     groupFmArgs <- .twasGroupFmArgs(args, cond, tokens, standardized)
     out <- list_assign(args, !!!groupFmArgs)
     cv <- cfg$crossValidationParam %||% list()
-    cvF <- cv$folds %||% 0L
-    if (cvF <= 1L || !is(g, "IndividualJointGroup")) {
+    if (!.cvEnabled(cv) || !is(g, "IndividualJointGroup")) {
         return(out)
     }
     list_assign(
@@ -3786,7 +3786,7 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
             fmCv = out$fineMappingCv,
             userSp = args$samplePartition %||% cv$samplePartition,
             sampleIds = rownames(.jgX(g)),
-            cvFolds = cvF
+            cvFolds = cv$folds
         )
     )
 }
@@ -4092,6 +4092,26 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     fmSp
 }
 
+# Resume an unseeded run on its original folds, even when the first method
+# is new. Otherwise draw once for the whole group.
+.twasGroupPartition <- function(g, cfg, cached) {
+    ids <- rownames(.jgX(g))
+    if (is.null(cfg$seed)) {
+        for (rows in cached) {
+            sp <- cvResult(rows[[1L]])$samplePartition
+            if (setequal(sp$Sample, ids)) return(sp)
+        }
+    }
+    cv <- cfg$crossValidationParam
+    .applySeed(cfg$seed)
+    # Seeded CV draws the variant subset before assigning samples to folds.
+    cap <- cv$maxVariants %||% -1
+    if (!is.null(cfg$seed) && cap > 0 && cap < ncol(.jgX(g))) {
+        .cvSelectVariants(.jgX(g), cap, NULL, 0)
+    }
+    .cvSamplePartition(ids, cv$folds)
+}
+
 # Every sample the fine-mapping folds name must be a sample of the dataset
 # being scored. Otherwise a fold's held-out rows cannot be located here, and
 # the fits would be scored against samples they were never separated from.
@@ -4394,14 +4414,28 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     grp <- .jointGroupProvenance(g, data, args)
     rowTokens <- .jointRowTokens(tokens, pipeline, g)
     fitArgs <- .jointGroupFitArgs(g, pipeline, args, block, rowTokens)
-    perTokenEntries <- .jointRowEntries(
-        rowTokens,
-        g,
-        pipeline,
-        fitArgs,
-        grp,
-        args
-    )
+    cached <- compact(map(set_names(rowTokens), function(token) {
+        .jointTokenCacheLookup(pipeline, token, grp$cond, args$cache)
+    }))
+    cfg <- .jpConfig(pipeline)
+    if (is(pipeline, "TwasJointPipeline") &&
+        .cvEnabled(cfg$crossValidationParam)) {
+        # User and fine-mapping folds take precedence over cached folds.
+        fitArgs$samplePartition <- fitArgs$samplePartition %||%
+            .twasGroupPartition(g, cfg, cached)
+        if (length(cached)) {
+            key <- .cvPartitionKey(fitArgs$samplePartition)
+            cached <- keep(cached, function(rows) {
+                every(rows, function(row) {
+                    sp <- cvResult(row)$samplePartition
+                    identical(.cvPartitionKey(sp), key)
+                })
+            })
+        }
+    }
+    perTokenEntries <- compact(map(set_names(rowTokens), function(token) {
+        cached[[token]] %||% fitJointGroup(g, pipeline, token, fitArgs)
+    }))
     tokenRecords <- .jeConcat(map(
         names(perTokenEntries),
         .jointTokenRecords,
@@ -4422,7 +4456,7 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
                 pipeline,
                 list_assign(
                     args, samplePartition = fitArgs$samplePartition,
-                    nested = fitArgs$nested
+                    nestedData = fitArgs$nestedData
                 ),
                 block,
                 stacking
@@ -4432,24 +4466,6 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
             data
         )
     )
-}
-
-# Each of `tokens`' entries on group `g`, by token, those producing none left
-# out.
-# @noRd
-.jointRowEntries <- function(tokens, g, pipeline, fitArgs, grp, args) {
-    compact(set_names(
-        map(
-            tokens,
-            .jointTokenEntriesOrNull,
-            g = g,
-            pipeline = pipeline,
-            fitArgs = fitArgs,
-            cond = grp$cond,
-            args = args
-        ),
-        tokens
-    ))
 }
 
 # The tokens whose fits of group `g` become its rows: all but those a group
@@ -4546,7 +4562,9 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
         ))
     }
     stack <- if (stacking) .twasStackEntries(g, pipeline, args, block)
-    .twasEnsembleLayer(g, perTokenEntries, cfg, stack %||% list(), args$nested)
+    .twasEnsembleLayer(
+        g, perTokenEntries, cfg, stack %||% list(), args$nestedData
+    )
 }
 
 # The entries of the methods a summary-statistics group's ensemble across
@@ -4647,7 +4665,9 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     cv <- .jpConfig(pipeline)$crossValidationParam
     list_assign(
         .twasGroupArgs(g, pipeline, args, tokens),
-        nested = .cvNestedData(cv, .jgX(g), cond$context, cond$trait, block$raw),
+        nestedData = .cvNestedData(
+            cv, .jgX(g), cond$context, cond$trait, block$raw
+        ),
         af = af,
         region = args$region,
         h2 = .jointGroupH2(g, pipeline, tokens)
@@ -4684,35 +4704,9 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     )
 }
 
-# One token's entries, or NULL when it produced none.
-# @noRd
-.jointTokenEntriesOrNull <- function(token, g, pipeline, fitArgs, cond, args) {
-    entries <- .jointGroupTokenEntries(
-        g,
-        pipeline,
-        token,
-        fitArgs,
-        cond,
-        args
-    )
-    if (is.null(entries) || length(entries) == 0L) {
-        return(NULL)
-    }
-    entries
-}
-
 # @noRd
 .jointTokenRecords <- function(token, perTokenEntries, grp, data) {
     .jointEntryRecords(perTokenEntries[[token]], token, grp, data)
-}
-
-# Entries for one token on one group: reuse the resume cache when it fully
-# covers the group's conditions, else fit.
-# @noRd
-.jointGroupTokenEntries <- function(g, pipeline, token, fitArgs, cond, args) {
-    entries <- .jointTokenCacheLookup(pipeline, token, cond, args$cache) %||%
-        fitJointGroup(g, pipeline, token, fitArgs)
-    entries
 }
 
 # All-or-nothing resume-cache lookup for a token across a group's conditions
@@ -4741,50 +4735,38 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
         return(NULL)
     }
     if (is(pipeline, "TwasJointPipeline")) {
-        cv <- .jpConfig(pipeline)$crossValidationParam
-        if (.cvEnabled(cv) &&
-            !all(map_lgl(cached, function(e) .cvMatches(cvResult(e), cv)))) {
+        cfg <- .jpConfig(pipeline)
+        if (.jointFitsFullData(cfg) &&
+            any(lengths(map(cached, weights)) == 0L)) {
             return(NULL)
         }
-        scale <- .jpConfig(pipeline)$standardized
-        if (!is.null(scale) && any(map_lgl(cached, weightStandardized) != scale)) {
+        cv <- cfg$crossValidationParam
+        if (.cvEnabled(cv) &&
+            !every(cached, function(e) .cvMatches(cvResult(e), cv))) {
+            return(NULL)
+        }
+        scale <- cfg$standardized
+        if (!is.null(scale) &&
+            any(map_lgl(cached, weightStandardized) != scale)) {
             return(NULL)
         }
     }
     cached
 }
 
-# SR-TWAS ensemble LAYER (twas only): combine a group's per-method per-condition
-# fits into ensemble per-condition entries -- built ON TOP of the shared per-
-# method fitting, never inside it. For each condition r, gather the methods'
-# retained out-of-fold CV predictions + weights + R^2, drop methods below the
-# R^2 cutoff (stacking needs >= 2), and combine via the `ensembleWeights`
-# primitive PER CONTEXT (the sliced single-condition inputs -> contextIndex =
-# 1). Returns a length-nCond list of ensemble TwasWeightsRow (NULL where < 2
-# methods qualify). All methods share the group's fold partition (the runner
-# fixes it before fitting), so their out-of-fold predictions are comparable.
-.twasEnsembleLayer <- function(group, perTokenEntries, cfg, stack = list(),
-                               nested = NULL) {
-    tokens <- names(perTokenEntries)
-    Y <- .jgY(group)
-    r2Cut <- cfg$ensembleParam$r2Threshold %||% 0.01
-    solver <- cfg$ensembleParam$solver %||% "quadprog"
-    alpha <- cfg$ensembleParam$alpha %||% 1
-    stdz <- cfg$standardized %||% FALSE
+# Stack each condition's out-of-fold predictions. Nested CV also scores the
+# stack on outer folds that played no part in choosing methods or weights.
+.twasEnsembleLayer <- function(
+    group, perTokenEntries, cfg, stack = list(), nestedData = NULL
+) {
     map(
         seq_len(nrow(.jgConditions(group))),
         .twasEnsembleCondition,
         perTokenEntries = perTokenEntries,
-        tokens = tokens,
-        Y = Y,
-        nested = nested,
-        r2Cut = r2Cut,
-        solver = solver,
-        alpha = alpha,
-        stdz = stdz,
+        group = group,
         cfg = cfg,
         stack = stack,
-        group = group
+        nestedData = nestedData
     )
 }
 
@@ -4828,12 +4810,12 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
 # the fold partition their predictions share. Returns list(preds, wts, rsq,
 # partition), skipping methods with no CV / weights.
 # @noRd
-.twasEnsembleCollect <- function(r, perTokenEntries, tokens, extra = list()) {
+.twasEnsembleCollect <- function(r, perTokenEntries, stackParts = list()) {
     parts <- map(
-        tokens, .twasEnsembleTokenPart,
+        names(perTokenEntries), .twasEnsembleTokenPart,
         r = r, perTokenEntries = perTokenEntries
     )
-    .twasEnsembleParts(compact(c(parts, extra)))
+    .twasEnsembleParts(compact(c(parts, stackParts)))
 }
 
 .twasEnsembleParts <- function(parts) {
@@ -4967,31 +4949,22 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
 # available even when too few methods pass the final screen.
 # @noRd
 .twasEnsembleCondition <- function(
-    r,
-    perTokenEntries,
-    tokens,
-    Y,
-    r2Cut,
-    solver,
-    alpha,
-    stdz,
-    cfg,
-    stack = list(),
-    group = NULL,
-    nested = NULL
+    r, perTokenEntries, group, cfg, stack, nestedData
 ) {
+    ep <- .ensembleResolve(cfg$ensembleParam)
+    stdz <- cfg$standardized %||% FALSE
     coll <- .twasEnsembleCollect(
-        r, perTokenEntries, tokens,
-        .twasStackCollect(r, stack, group, cfg$ensembleParam$transferScale)
+        r, perTokenEntries, .twasStackCollect(r, stack, group, ep$transferScale)
     )
     if (length(coll$preds) < 2L) return(NULL)
-    y <- Y[, r]
     evaluation <- list()
-    if (!is.null(nested)) {
-        nested$Y <- nested$Y[, r, drop = FALSE]
-        nested$pheno <- nested$pheno[r]
-        y <- .cvTargets(nested, coll$partition)[, 1L]
-        score <- .ensembleNestedCv(coll, nested, r2Cut, solver, alpha, cfg$seed)
+    if (is.null(nestedData)) {
+        y <- .jgY(group)[, r]
+    } else {
+        nestedData$Y <- nestedData$Y[, r, drop = FALSE]
+        nestedData$pheno <- nestedData$pheno[r]
+        y <- .cvTargets(nestedData, coll$partition)[, 1L]
+        score <- .ensembleNestedCv(coll, nestedData, ep, cfg$seed)
         evaluation <- list(
             predictions = score,
             metrics = if (all(is.finite(score))) .cvMetricRow(score, y)
@@ -4999,15 +4972,16 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     }
     # A full-data screen cannot invalidate independently held-out predictions.
     cvOnly <- function() {
-        if (is.null(nested) || !any(is.finite(score))) return(NULL)
+        if (is.null(nestedData) || !any(is.finite(score))) return(NULL)
         TwasWeightsRow(
             variantIds = character(), weights = NULL,
             cvResult = c(list(samplePartition = coll$partition), evaluation),
             weightStandardized = stdz
         )
     }
-    passing <- names(coll$rsq)[.ensemblePassing(coll$rsq, r2Cut)]
+    passing <- names(coll$rsq)[.ensemblePassing(coll$rsq, ep$r2Threshold)]
     if (length(passing) < 2L || !.jointFitsFullData(cfg)) return(cvOnly())
+    if (ep$solver == "glmnet") .applySeed(cfg$seed)
     ens <- try_fetch(
         ensembleWeights(
             cvResults = list(
@@ -5017,8 +4991,8 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
             Y = y,
             twasWeightList = coll$wts[str_c(passing, "_weights")],
             contextIndex = 1,
-            solver = solver,
-            alpha = alpha
+            solver = ep$solver,
+            alpha = ep$alpha
         ),
         error = function(cnd) NULL
     )

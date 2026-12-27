@@ -58,7 +58,7 @@ test_that("each pair is fit once and matches explicit nested CV", {
     }
     run <- function(y, drop = FALSE) {
         d <- list(Y = as.matrix(y), pheno = list(NULL), scale = FALSE)
-        res <- cv(X, d$Y, 5, sp, fit, nested = d, verbose = 0)
+        res <- cv(X, d$Y, 5, sp, fit, nestedData = d, verbose = 0)
         coll <- list(
             partition = sp,
             preds = res$prediction,
@@ -66,10 +66,13 @@ test_that("each pair is fit once and matches explicit nested CV", {
         )
         # A constant inner prediction disqualifies method b for fold 2 only.
         if (drop) coll$inner$b_predicted[length(y) + seq_along(y)] <- 0
-        pecotmr:::.ensembleNestedCv(coll, d, 0, "quadprog", 1)
+        pecotmr:::.ensembleNestedCv(coll, d, EnsembleParam(r2Threshold = 0))
     }
     pred <- run(y)
     expect_equal(calls, 5 + choose(5, 2))
+    sp$Sample <- factor(sp$Sample, levels = rev(sp$Sample))
+    expect_identical(run(y), pred)
+    sp$Sample <- as.character(sp$Sample)
 
     # Reference: refit the 20 ordered inner splits, without sharing.
     score <- function(train, test) {
@@ -112,8 +115,8 @@ test_that("a failed final screen preserves independent outer predictions", {
     }
     rows <- list(a = entry(), b = entry())
     result <- pecotmr:::.twasEnsembleCondition(
-        1L, rows, names(rows), xy$Y, 0.01, "quadprog", 1, FALSE, list(),
-        nested = list(Y = xy$Y, pheno = list(NULL))
+        1L, rows, group = NULL, cfg = list(), stack = list(),
+        nestedData = list(Y = xy$Y, pheno = list(NULL))
     )
     expect_null(weights(result))
     expect_length(cvResult(result)$predictions, length(y))
@@ -143,7 +146,7 @@ test_that("paired folds need a complete partition and fold-specific fits", {
     run <- function(partition, ...) {
         cv(
             xy$X, xy$Y, 3, partition, mockFitFold, ...,
-            nested = list(Y = xy$Y, pheno = list(NULL), scale = FALSE),
+            nestedData = list(Y = xy$Y, pheno = list(NULL), scale = FALSE),
             verbose = 0
         )
     }
@@ -162,7 +165,8 @@ test_that("nested glmnet stacking is reproducible and requires every inner fold"
     inner <- map(preds, function(p) rep(p[, 1], 5))
     run <- function() {
         coll <- list(partition = sp, preds = preds, inner = inner)
-        pecotmr:::.ensembleNestedCv(coll, d, 0, "glmnet", 1, seed = 15L)
+        ep <- EnsembleParam(solver = "glmnet", r2Threshold = 0)
+        pecotmr:::.ensembleNestedCv(coll, d, ep, seed = 15L)
     }
     pred <- run()
     expect_true(all(is.finite(pred)))
@@ -174,7 +178,12 @@ test_that("nested glmnet stacking is reproducible and requires every inner fold"
 test_that("nested CV checks fold assignments before pooling methods", {
     sp <- data.frame(Sample = letters[1:6], Fold = rep(1:3, 2))
     check <- pecotmr:::.cvCheckPartitions
-    expect_silent(check(list(sp, sp[6:1, ])))
+    shuffled <- sp[6:1, ]
+    shuffled$Sample <- factor(shuffled$Sample, levels = rev(sp$Sample))
+    expect_silent(check(list(sp, shuffled)))
+    cv <- list(samplePartition = sp, inner = list(1))
+    cfg <- CrossValidationParam(4, samplePartition = shuffled, nested = TRUE)
+    expect_false(pecotmr:::.cvMatches(cv, cfg))
     expect_error(check(list(sp, transform(sp, Fold = rev(Fold)))), "same fold")
     expect_false(pecotmr:::.cvMatches(NULL, list(nested = FALSE)))
 })

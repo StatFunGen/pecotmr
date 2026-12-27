@@ -1964,6 +1964,30 @@ test_that("the union scope takes every context's covariates", {
     expect_gt(.qr_maxCor(own[shared, ], pc$liver[shared, , drop = FALSE]), 0.01)
 })
 
+test_that("the union design is imputed once for a fit and stays raw for CV", {
+    ids <- paste0("s", 1:12)
+    pcs <- cbind(pc = c(NA_real_, (2:12)^2), pc2 = (1:12)^3)
+    rownames(pcs) <- ids
+    qd <- .qr_makeDataset(geno_cov = pcs)
+    ctx <- c("brain", "liver")
+    rp <- ResidualizationParam(covariateScope = "union")
+    designs <- pecotmr:::.qtlPhenoDesigns(qd, ctx, rp)
+    expect_length(designs, 1L)
+    expect_true(is.na(designs[[1L]]["s1", "pc"]))
+
+    fit <- residualizedPhenotypes(qd, context = ctx, residualizationParam = rp)
+    pcs[1L, "pc"] <- mean(pcs[, "pc"], na.rm = TRUE)
+    expect_lt(.qr_maxCor(fit$brain, pcs), 1e-6)
+    expect_lt(.qr_maxCor(fit$liver, pcs), 1e-6)
+
+    cv <- list(data = qd, nested = TRUE, residualizationParam = rp)
+    X <- matrix(0, length(ids), 1L, dimnames = list(ids, "snp"))
+    raw <- pecotmr:::.cvNestedData(cv, X, ctx, c("ENSG1", "ENSG2"), X)
+    expect_identical(raw$pheno$brain, designs[[1L]])
+    expect_identical(raw$pheno$liver, designs[[1L]])
+    expect_identical(raw$geno, designs[[1L]])
+})
+
 test_that("contexts sharing no covariate share genotypes on genotype ones", {
     qd <- .qr_scopeDataset()
     local_mocked_bindings(

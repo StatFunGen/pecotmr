@@ -2483,7 +2483,7 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
     mvPriorCv = NULL,
     BPPARAM = SerialParam(),
     seed = NULL,
-    nested = NULL
+    nestedData = NULL
 ) {
     if (length(tokens) == 0L) {
         return(NULL)
@@ -2511,8 +2511,8 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
         BPPARAM = BPPARAM,
         verbose = verbose,
         seed = seed,
-        keepFoldWeights = is.null(nested),
-        nested = nested
+        keepFoldWeights = is.null(nestedData),
+        nestedData = nestedData
     )
     .fmCvResult(res, colnames(X))
 }
@@ -2634,6 +2634,7 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
     region = NULL,
     raw = NULL
 ) {
+    cv <- cfg$crossValidationParam
     .fmFitXBlock(
         X,
         y,
@@ -2643,16 +2644,16 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
         cfg$verbose,
         ctx,
         label,
-        nested = .cvNestedData(cfg$crossValidationParam, X, ctx, label, raw),
-        cvFolds = cfg$crossValidationParam$folds,
-        cvBpparam = cfg$crossValidationParam$BPPARAM,
-        samplePartition = cfg$crossValidationParam$samplePartition,
+        nestedData = .cvNestedData(cv, X, ctx, label, raw),
+        cvFolds = cv$folds,
+        cvBpparam = cv$BPPARAM,
+        samplePartition = cv$samplePartition,
         af = afVec,
         credibleSetParam = cfg$credibleSetParam,
         fitRetention = cfg$fitRetention,
         seed = cfg$seed,
         region = region,
-        fitFullData = cfg$crossValidationParam$fitFullData
+        fitFullData = cv$fitFullData
     )
 }
 
@@ -3036,7 +3037,10 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
     if (cvCfg$nested) {
         if (!is.null(screen) || !is.null(mrmashPrior) ||
             identical(phenotypeFilter$outlierAction, "drop")) {
-            abort("Nested CV requires unscreened traits and fold-independent priors.")
+            abort(glue(
+                "Nested CV requires unscreened traits and ",
+                "fold-independent priors."
+            ))
         }
         cvCfg$data <- data
         cvCfg$residualizationParam <- residualizationParam
