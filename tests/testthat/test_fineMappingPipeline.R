@@ -547,7 +547,6 @@ test_that(".fmResolveSusieChain chains susie from susieInf when both asked", {
     )
     expect_true(res$chainSusie)
     expect_true(res$runInf)
-    expect_true(res$keepInf)
 })
 
 test_that(".fmResolveSusieChain: keeps susieInf when explicitly requested", {
@@ -556,7 +555,6 @@ test_that(".fmResolveSusieChain: keeps susieInf when explicitly requested", {
         initializeWithSusieInf = FALSE
     )
     expect_true(res$runInf)
-    expect_true(res$keepInf)
 })
 
 test_that(".fmResolveSusieChain: no chain or susieInf run for susie alone", {
@@ -1042,7 +1040,7 @@ test_that("no fine-mapping fit keeps a copy of X, at any level", {
     skip_if_not_installed("pgenlibr")
     data <- .fitSamplesDataset()
     window <- .fitSamplesWindow()
-    for (method in c("susie", "susieInf", "susieAsh")) {
+    for (method in c("susie", "susieInf")) {
         .fmExpectFitsHoldNoX(data, method, window)
     }
 })
@@ -2156,72 +2154,6 @@ test_that("multi-trait auto-detection uses the data-driven mr.mash prior", {
     )
     expect_equal(nrow(res), 2L)
     expect_true(sawMixturePrior) # data-driven prior built, not canonical
-})
-
-test_that("pooled unmappable scales take the mash prior's shape", {
-    # With unmappable_scale "single" or "shrink", the run's mash prior
-    # collapsed over its weights is the shape whose scale the fit learns
-    # over the conditions, for mvsusieInf and mvsusieAsh; under "single",
-    # mvsusieR builds ash's prior from it
-    .fm_skipIfNoUnmappableScale()
-    qd <- .fmp_qdAB
-    fitParts <- list(
-        dataDrivenPriorMatrices = list(U = list(K = diag(2)), w = c(K = 1)),
-        w0 = c(K_grid1 = 1),
-        V = diag(2)
-    )
-    mkE <- function() {
-        TwasWeightsRow(
-            variantIds = c("chr1:100:A:G", "chr1:200:A:G"),
-            weights = c(0.1, 0.2),
-            methodFits = fitParts
-        )
-    }
-    tw <- TwasWeights(
-        studyName = c("study1", "study1"),
-        context = c("brain", "brain"),
-        trait = c("ENSG_A", "ENSG_B"),
-        method = c("mrmash", "mrmash"),
-        entry = list(mkE(), mkE())
-    )
-    seen <- NULL
-    local_mocked_bindings(
-        .handleDosage = .fmp_mockExtractor(),
-        .fmPostprocessOne = .fmp_mockPostprocess(),
-        rescaleCovW0 = function(w0) c(K = 1),
-        .package = "pecotmr"
-    )
-    local_mocked_bindings(
-        mvsusie = function(X, Y, prior_variance, coverage, ...) {
-            seen <<- list(...)
-            list(token = "mvsusie")
-        },
-        create_mixture_prior = function(...) "PRIOR",
-        .package = "mvsusieR"
-    )
-    run <- function(token, options) {
-        seen <<- NULL
-        suppressMessages(fineMappingPipeline(
-            qd,
-            methods = FineMappingMethodsParam(
-                qtlDatasetMethods = setNames(list(options), token)
-            ),
-            jointSpecification = "trait",
-            cisWindow = 1000L,
-            mrmashPrior = tw
-        ))
-        seen
-    }
-    single <- run("mvsusieAsh", list(unmappable_scale = "single"))
-    expect_equal(single$unmappable_variance, diag(2))
-    expect_null(single$unmappable_prior)
-    shrink <- run("mvsusieAsh", list(unmappable_scale = "shrink"))
-    expect_equal(shrink$unmappable_variance, diag(2))
-    expect_false(is.null(shrink$unmappable_prior))
-    expect_null(run("mvsusieAsh", list())$unmappable_variance)
-    inf <- run("mvsusieInf", list(unmappable_scale = "single"))
-    expect_equal(inf$unmappable_variance, diag(2))
-    expect_identical(inf$unmappable_scale, "single")
 })
 
 test_that("multi-trait without mrmashPrior keeps the canonical prior", {
@@ -4244,6 +4176,8 @@ test_that(".fmBuildMvsusiePriorCv: NULL for no CV; skips NULL fold fits", {
     )
     expect_equal(out[["1"]], "PRIOR")
     expect_null(out[["2"]]) # a NULL fold fit is skipped
+    mvCv$samplePartition <- NULL
+    expect_identical(.fmBuildMvsusiePriorCv(mvCv, NULL, c("c1", "c2")), out)
 })
 
 test_that(".fmFoldFitAt finds a fold's fit by name, else by position", {
@@ -4620,6 +4554,27 @@ test_that(".fmRelabelCs returns non-matching labels unchanged", {
     # as-is; "susie_0" keeps the not-in-CS sentinel; "susie_1" shifts by offset.
     out <- fn(c("susie_1", "nomatch", "susie_0"), offset = 2L)
     expect_equal(out, c("susie_3", "nomatch", "susie_0"))
+})
+
+test_that("SuSiE-inf fold weights retain the infinitesimal effect", {
+    fit <- list(
+        pip = c(1, 0),
+        alpha = matrix(c(1, 0), 1L),
+        mu = matrix(c(1, 0), 1L),
+        theta = c(0.5, -0.5),
+        X_column_scale_factors = c(2, 1)
+    )
+    local_mocked_bindings(
+        .fmFitSusieIndiv = function(...) fit,
+        .package = "pecotmr"
+    )
+    X <- cbind(snp1 = 0:2, snp2 = 2:0)
+    fold <- function() {
+        .fmFoldWeights("susieInf", X, 1:3, 0.95, list(), NULL)
+    }
+    expect_equal(fold()[, 1], c(snp1 = 0.75, snp2 = -0.5))
+    fit$theta <- NULL
+    expect_error(fold(), "required fields: theta")
 })
 
 test_that(".fmWeightsCv and .fmFoldWeights on the mvSuSiE CV path (mocked)", {
@@ -5577,27 +5532,11 @@ test_that(".fmRssArgsResolved fills rFinite without leaving the class", {
 test_that("each input path offers only the methods it implements", {
     expect_setequal(
         pecotmr:::.fmMethodsFor("QtlDataset"),
-        c(
-            "susie",
-            "susieInf",
-            "susieAsh",
-            "mvsusie",
-            "mvsusieInf",
-            "mvsusieAsh",
-            "fsusie"
-        )
+        c("susie", "susieInf", "mvsusie", "fsusie")
     )
     expect_setequal(
         pecotmr:::.fmMethodsFor("QtlSumStats"),
-        c(
-            "susie",
-            "susieInf",
-            "susieAsh",
-            "ser",
-            "mvsusie",
-            "mvsusieInf",
-            "mvsusieAsh"
-        )
+        c("susie", "susieInf", "ser", "mvsusie")
     )
     # fsusie has no summary-statistics implementation; ser no individual one.
     expect_null(pecotmr:::.fmMethodCalleeFor("fsusie", "QtlSumStats"))
@@ -5845,8 +5784,8 @@ test_that(".fmCacheForRun reuses only rows that carry what the run asks for", {
             pecotmr:::.fmCvOnlyRow(cv)
         )
     )
-    kept <- function(cvp) {
-        out <- pecotmr:::.fmCacheForRun(cache, pecotmr:::.cvResolve(cvp))
+    kept <- function(cvp, scale = NULL) {
+        out <- pecotmr:::.fmCacheForRun(cache, pecotmr:::.cvResolve(cvp), scale)
         as.character(out$trait)
     }
     expect_equal(kept(CrossValidationParam()), c("fullCv", "full"))
@@ -5855,6 +5794,9 @@ test_that(".fmCacheForRun reuses only rows that carry what the run asks for", {
         kept(CrossValidationParam(folds = 3, fitFullData = FALSE)),
         c("fullCv", "cvOnly")
     )
+    cache$standardized <- c(TRUE, FALSE, FALSE)
+    expect_equal(kept(CrossValidationParam(), TRUE), "fullCv")
+    expect_equal(kept(CrossValidationParam(), FALSE), "full")
 })
 
 test_that("CredibleSetParam fields read and replace, L is fixed", {
@@ -6013,6 +5955,9 @@ test_that("CredibleSetParam validity rejects non-scalar counts and flags", {
     # fails on `coverage` first, and the constructor guards these before
     # validity ever sees them.
     p <- CredibleSetParam()
+    q <- p
+    q@perCsColumns <- "bad"
+    expect_error(validObject(q), "perCsColumns must be one of")
     q <- p
     q@maxNumSingleEffects <- numeric(0)
     expect_error(validObject(q), "maxNumSingleEffects must be a single")
@@ -6489,23 +6434,20 @@ test_that("an RSS block reads a genotype reference's factor, not its LD", {
     gss <- gwasSumStatsS4Example
     panel <- ldReference(gss)[[1L]]
     ids <- names(SummarizedExperiment::rowRanges(panel))[1:25]
-    plain <- .fmRssLd(panel, ids, "susie", FALSE)
+    plain <- .fmRssLd(panel, ids, "susie")
     expect_null(plain$R)
     expect_equal(
         crossprod(plain$X) / (nrow(plain$X) - 1),
         .ldFromRef(panel, ids, label = "t")
     )
-    # susieInf (and a chain initialised from it) and susieAsh need the matrix.
-    for (toRun in list(c("susie", "susieInf"), "susieAsh")) {
-        both <- .fmRssLd(panel, ids, toRun, TRUE)
-        expect_equal(both$R, .ldFromRef(panel, ids, label = "t"))
-        expect_identical(both$X, plain$X)
-    }
+    # A chain initialized from susieInf also needs the LD matrix.
+    both <- .fmRssLd(panel, ids, c("susie", "susieInf"))
+    expect_equal(both$R, .ldFromRef(panel, ids, label = "t"))
+    expect_identical(both$X, plain$X)
     ldOnly <- .fmRssLd(
         ldReference(.fmp_withLdMatrix(gss))[[1L]],
         ids,
-        "susie",
-        FALSE
+        "susie"
     )
     expect_null(ldOnly$X)
     expect_equal(ldOnly$R, .ldFromRef(panel, ids, label = "t"))
@@ -6610,16 +6552,16 @@ test_that("an RSS block that estimates mixture weights reads the panels", {
     skip_if_not_installed("PlinkMatrix")
     fx <- .fmp_halvesMixture()
     ids <- fx$ids[1:25]
-    given <- .fmRssLd(fx$mix, ids, "susie", FALSE)
+    given <- .fmRssLd(fx$mix, ids, "susie")
     expect_null(given$panels)
-    ld <- .fmRssLd(fx$mix, ids, "susie", FALSE, estimateMixtureWeights = TRUE)
+    ld <- .fmRssLd(fx$mix, ids, "susie", estimateMixtureWeights = TRUE)
     expect_identical(ld$X, given$X)
     expect_null(ld$panels$R)
     # Each panel's factor gives its LD over the block, in the block's frame
     panelLd <- map(fx$halves, .ldFromRef, variantIds = ids, label = "t")
     expect_equal(map(ld$panels$X, .ldFactorCrossprod), unname(panelLd))
-    # susieAsh reads the matrices
-    withR <- .fmRssLd(fx$mix, ids, "susieAsh", FALSE, TRUE)
+    # susieInf reads the matrices
+    withR <- .fmRssLd(fx$mix, ids, "susieInf", TRUE)
     expect_equal(withR$panels$R, unname(panelLd))
     # The credible sets' purity reads the panels mixed with the fit's
     # weights, or the block's own LD without them
@@ -6639,7 +6581,7 @@ test_that("SuSiE-RSS estimates a GenotypeMixture's weights", {
     )
     fx <- .fmp_halvesMixture()
     ids <- fx$ids[1:60]
-    ld <- .fmRssLd(fx$mix, ids, "susie", FALSE, estimateMixtureWeights = TRUE)
+    ld <- .fmRssLd(fx$mix, ids, "susie", estimateMixtureWeights = TRUE)
     # z-scores on the first half's LD
     Ra <- .ldFromRef(fx$halves$a, ids, label = "t")
     set.seed(5)
@@ -6648,7 +6590,7 @@ test_that("SuSiE-RSS estimates a GenotypeMixture's weights", {
     z <- set_names(drop(sqrt(2000) * Ra %*% b + noise), ids)
     std <- suppressWarnings(suppressMessages(.fmRssFitStd(
         "susie",
-        list(chainSusie = FALSE, chainAsh = FALSE),
+        list(chainSusie = FALSE),
         NULL,
         z = z,
         ld = ld,
@@ -6883,94 +6825,6 @@ test_that("a credible set's member a study lacks leaves its purity there", {
     expect_true(all(alone[[2L]]$cs_95_purity == 0))
 })
 
-test_that("mvsusieInf across studies keeps their unmappable effects apart", {
-    .fm_skipIfNoMvsusieInf()
-    ids <- sprintf("chr1:%d:A:G", 100L * (1:5))
-    res <- suppressMessages(
-        fineMappingPipeline(
-            .fmp_twoStudyLdSs(),
-            methods = "mvsusieInf",
-            jointSpecification = "study"
-        )
-    )
-    expect_equal(as.character(res$study), c("S1", "S2"))
-    expect_setequal(methodNames(res), "mvsusieInf")
-    fit <- pecotmr:::.fmrPartsSusieFit(pecotmr:::.fmrRowParts(res, 1L))
-    expect_gt(fit$pip[[1L]], 0.9)
-    # The studies' unmappable effects are uncorrelated, the default.
-    expect_equal(dim(fit$tau2), c(2L, 2L))
-    expect_equal(fit$tau2[1L, 2L], 0)
-    expect_equal(dim(fit$theta), c(5L, 2L))
-    # The variant S2 lacks has effect 0 there, its unmappable part too.
-    expect_equal(unname(fit$coef[ids[5L], "S2"]), 0)
-    expect_equal(fit$theta[5L, 2L], 0)
-})
-
-test_that("mvsusieAsh across studies keeps their unmappable effects apart", {
-    .fm_skipIfNoMvsusieAsh()
-    ids <- sprintf("chr1:%d:A:G", 100L * (1:5))
-    res <- suppressMessages(
-        fineMappingPipeline(
-            .fmp_twoStudyLdSs(),
-            methods = "mvsusieAsh",
-            jointSpecification = "study"
-        )
-    )
-    expect_equal(as.character(res$study), c("S1", "S2"))
-    expect_setequal(methodNames(res), "mvsusieAsh")
-    fit <- pecotmr:::.fmrPartsSusieFit(pecotmr:::.fmrRowParts(res, 1L))
-    expect_gt(fit$pip[[1L]], 0.9)
-    expect_equal(dim(fit$theta), c(5L, 2L))
-    expect_equal(dim(fit$tau2), c(2L, 2L))
-    # The studies' residuals are on different samples
-    expect_equal(fit$sigma2[1L, 2L], 0)
-    # The variant S2 lacks has effect 0 there, its unmappable part too.
-    expect_equal(unname(fit$coef[ids[5L], "S2"]), 0)
-    expect_equal(fit$theta[5L, 2L], 0)
-})
-
-test_that("mvsusieInf fits the studies' contexts across individuals", {
-    .fm_skipIfNoMvsusieInf()
-    res <- suppressWarnings(suppressMessages(fineMappingPipeline(
-        .fm_disjointTwoContextStudies(),
-        methods = FineMappingMethodsParam(
-            qtlDatasetMethods = list(
-                mvsusieInf = MvsusieInfOptions(
-                    verbose = FALSE,
-                    estimate_unmappable_correlation = TRUE
-                )
-            )
-        ),
-        jointSpecification = list(c("study", "context")),
-        cisWindow = 50000L,
-        initializeWithSusieInf = FALSE,
-        credibleSetParam = CredibleSetParam(maxNumSingleEffects = 2L),
-        verbose = 0
-    )))
-    md <- S4Vectors::mcols(res, use.names = FALSE)
-    expect_equal(as.character(md$study), rep(c("study1", "study2"), each = 2L))
-    expect_setequal(methodNames(res), "mvsusieInf")
-    fit <- pecotmr:::.fmrPartsSusieFit(pecotmr:::.fmrRowParts(res, 1L))
-    # Each study's contexts share samples, so the covariance of their
-    # unmappable effects is estimated; between the studies it is zero.
-    expect_equal(dim(fit$tau2), c(4L, 4L))
-    expect_equal(fit$tau2[1:2, 3:4], matrix(0, 2L, 2L))
-    expect_gt(fit$tau2[1L, 2L], 0)
-    expect_gte(min(eigen(fit$tau2, only.values = TRUE)$values), -1e-12)
-    # Each row's posterior effects include its condition's unmappable part.
-    scale <- pecotmr:::.fitScaleFactors(fit, nrow(fit$theta))
-    for (i in seq_len(nrow(res))) {
-        tl <- pecotmr:::.fmrPartsTopLoci(pecotmr:::.collectionEntry(res, i))
-        at <- match(tl$variant_id, rownames(fit$coef))
-        expect_equal(
-            tl$posterior_theta,
-            unname(fit$theta[at, md$jointIndex[[i]]] / scale[at]),
-            tolerance = 1e-12
-        )
-    }
-    expect_true(any(fit$theta != 0))
-})
-
 # ===========================================================================
 # A GWAS row spanning a whole chromosome is fine-mapped, but said
 # ===========================================================================
@@ -7101,9 +6955,8 @@ test_that(".fmAfByVar reads AF, and is NULL when af was never declared", {
 test_that("the residual variance h2 implies reaches the fits that hold it", {
     f <- pecotmr:::.fmWithResidualVariance
     args <- list(susie = list(L = 10L), susieInf = list(L = 10L))
-    out <- f(args, 0.25, c("susie", "susieInf", "susieAsh"))
+    out <- f(args, 0.25, c("susie", "susieInf"))
     expect_equal(out$susie$residual_variance, 0.75)
-    expect_equal(out$susieAsh$residual_variance, 0.75)
     expect_equal(out$susie$L, 10L)
     # susieInf re-estimates its own every sweep.
     expect_null(out$susieInf$residual_variance)

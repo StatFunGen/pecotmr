@@ -15,7 +15,7 @@ serWeights(
 \item{X}{Optional genotype matrix; when supplied it is only used to
 check that the fit covers the same number of variants.}
 
-\item{y}{Unused; retained for signature compatibility.}
+\item{y}{Unused. The weight-method interface supplies the response.}
 
 \item{serFit}{Optional fitted SER object.}
 

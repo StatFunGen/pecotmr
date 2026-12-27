@@ -3809,6 +3809,33 @@ test_that(".applyLdMismatchQcToEntry: drops variants absent from the sketch", {
     expect_true(all(out$df$SNP %in% paste0("rs", 1:6)))
 })
 
+test_that("LD checks count unsupported variants separately from outliers", {
+    df <- data.frame(SNP = c("rs7", "rs8"), Z = c(1, 2))
+    handle <- .ssh_makeHandle()
+    opts <- list(alleleFlipKriging = TRUE, ldMismatchQcMethod = "slalom")
+    kr <- pecotmr:::.qcKrigingFlip(df, handle, opts, NA_character_)
+    mm <- pecotmr:::.qcMismatchQc(df, handle, opts, NA_character_)
+    for (out in list(kr, mm)) {
+        expect_equal(out$df, df[0L, ])
+        expect_identical(out$audit$panelUnsupportedDropped, 2L)
+        expect_identical(out$count, 0L)
+    }
+    expect_null(mm$audit$ldMismatchDiagnostics)
+})
+
+test_that("RAISS keeps the observed variants when the panel window is empty", {
+    df <- data.frame(chrom = "chr1", pos = c(700L, 800L), Z = c(1, 2))
+    opts <- list(raissParam = list(flank = 0L))
+    expect_message(
+        out <- pecotmr:::.qcRaissImpute(df, .ssh_makeHandle(), opts, "g1"),
+        "no LD-panel variants"
+    )
+    expect_identical(out$df, df)
+    expect_identical(out$audit$raissImputedVariants, 0L)
+    expect_identical(out$imputeBefore, 2L)
+    expect_identical(out$imputeAfter, 2L)
+})
+
 test_that(".qcKrigingFlip: drops a panel-unsupported variant, no abort", {
     # Same contract at the kriging prefilter: the orphan (no sketch entry) is
     # dropped and counted, and the run continues on the panel-supported subset.

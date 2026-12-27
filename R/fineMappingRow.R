@@ -708,7 +708,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
 # fit's own variant order.
 # @noRd
 .fsusieEffectVariants <- function(l, fit, vids) {
-    raw <- fit$cs[[l]]
+    raw <- fit[["cs"]][[l]]
     fv <- if (is.numeric(raw)) vids[as.integer(raw)] else raw
     as.character(fv)
 }
@@ -742,7 +742,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
 # filtering/renumbering.
 # @noRd
 .fsusieCsMapFromTopLoci <- function(fit, topLoci) {
-    L <- length(fit$cs)
+    L <- length(fit[["cs"]])
     defaultLabel <- set_names(str_c("fsusie_", seq_len(L)), seq_len(L))
     defaultPurity <- set_names(rep(NA_real_, L), seq_len(L))
     vids <- names(fit$csd_X)
@@ -881,7 +881,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
 # unlike the max-member per-variant logBF. `effRow` is the effect's row of
 # lbf_variable. NA when the fit carries no lbf matrix.
 .csEffectLogBf <- function(fit, effRow) {
-    lbf <- fit$lbf_variable
+    lbf <- fit[["lbf_variable"]]
     if (
         is.null(lbf) || !is.matrix(lbf) || is.na(effRow) || effRow > nrow(lbf)
     ) {
@@ -1347,8 +1347,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
         nCond <- dim(view$lbf_variable_outcome)[[3L]]
         return(if (nCond > maxConditions) "conditions" else NA_character_)
     }
-    mvsusie <- is.list(fit) &&
-        any(is_in(class(fit), c(.fmMvsusieTokens(), "mvsusie")))
+    mvsusie <- is.list(fit) && inherits(fit, "mvsusie")
     if (mvsusie && is.null(fit[["lbf_variable_outcome"]])) {
         "bayesFactors"
     } else {
@@ -1647,7 +1646,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
     )
 }
 
-# susieInf / susieAsh carry Omega-weighted per-variant terms whose posterior
+# susieInf carries Omega-weighted per-variant terms whose posterior
 # moments are not separable by variant, so no honest subset exists without
 # refitting on the retained set. Refuse rather than return a fit whose `theta`
 # still spans the pre-subset variants -- coef.susie would then recycle it
@@ -1661,7 +1660,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
     }
     msg <- glue(
         "adjustPips: fit carries Omega-weighted per-variant term(s) ",
-        "({str_flatten(present, ', ')}); a susieInf / susieAsh posterior ",
+        "({str_flatten(present, ', ')}); a susieInf posterior ",
         "cannot be honestly restricted to a variant subset. Refit on the ",
         "retained variants instead."
     )
@@ -2177,10 +2176,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
         posterior_effect = .tlCol(tl, "posterior_mean", "numeric"),
         posterior_se = .tlCol(tl, "posterior_sd", "numeric"),
         # The infinitesimal part of `posterior_effect`, on the same scale.
-        # susieInf / susieAsh split their posterior into a sparse and an
-        # infinitesimal term and coef.susie() sums them, so the published
-        # effect is correct for those methods either way -- `theta` is what
-        # makes the split visible. Zero where the method has no such term.
+        # `coef.susie()` sums the sparse and infinitesimal effects in SuSiE-inf.
         theta = .tlCol(tl, "posterior_theta", "numeric"),
         pip = .tlCol(tl, "pip", "numeric"),
         logBF = .tlCol(tl, "logBF", "numeric")
@@ -2421,9 +2417,7 @@ setMethod("adjustPips", "FineMappingRow", function(x, keepVariants) {
         fit,
         common
     )
-    # cvResult carries through unchanged: its predictions are indexed by
-    # sample, and its fold weights, which cvResult() names, describe the fold
-    # fits' own variants, as fitVariants does the fit's.
+    # CV predictions index samples. Each fold keeps its own variant ids.
     FineMappingRow(
         variantIds = common,
         susieFit = fit,
@@ -2536,71 +2530,6 @@ setMethod("cvResult", "FineMappingRow", function(x) {
 # @noRd
 .cvIsRegionPayload <- function(x) {
     is.null(x) || (is.list(x) && is_in("samplePartition", names(x)))
-}
-
-# A saved row's CV with its per-fold fits turned into the per-fold weights
-# rows now keep: each fold's coefficients, then stored as a new row stores
-# them (.cvStoredFoldWeights()). A single payload's weights align to the row's
-# variants, or, for a row with none, to its fits' own; a multi-region row's
-# payloads keep the variants their fits carried, since the row does not
-# record which of its variants each region holds.
-# @noRd
-.cvFoldFitsToWeights <- function(cv, ids) {
-    converted <- if (.cvIsPerRegion(cv)) {
-        map(cv, .cvPayloadFoldWeights, ids = character(0))
-    } else {
-        .cvPayloadFoldWeights(cv, ids)
-    }
-    .cvStoredFoldWeights(converted, ids)
-}
-
-# @noRd
-.cvPayloadFoldWeights <- function(cv, ids) {
-    ff <- cv$foldFits
-    if (is.null(ff)) {
-        return(cv)
-    }
-    named <- map(ff, .foldFitWeights)
-    on <- if (length(ids) > 0L) {
-        ids
-    } else {
-        unique(list_c(map(unname(named), names), ptype = ""))
-    }
-    alignedWeights <- map(named, .alignFoldWeights, on = on)
-    W <- `dimnames<-`(
-        exec(cbind, !!!alignedWeights),
-        list(on, names(ff))
-    )
-    list_assign(
-        cv,
-        foldFits = zap(),
-        foldWeights = `attr<-`(W, "partitionKey", attr(ff, "partitionKey"))
-    )
-}
-
-# One fold fit's coefficients, named by variant: the precomputed `coef` of an
-# mvSuSiE / fSuSiE fit, else SuSiE's alpha * mu over its scale factors.
-# @noRd
-.foldFitWeights <- function(fit) {
-    if (is.null(fit)) {
-        return(NULL)
-    }
-    if (is.matrix(fit$coef)) {
-        return(set_names(fit$coef[, 1L], rownames(fit$coef)))
-    }
-    ids <- names(fit$pip) %||% colnames(fit$alpha)
-    set_names(.susieCoefWeights(fit), ids)
-}
-
-# Named fold weights on `on`: zero for a variant the fold had no weight for,
-# NA throughout for a fold with no fit.
-# @noRd
-.alignFoldWeights <- function(w, on) {
-    if (is.null(w)) {
-        return(rep(NA_real_, length(on)))
-    }
-    hit <- match(names(w), on)
-    replace(numeric(length(on)), hit[!is.na(hit)], w[!is.na(hit)])
 }
 
 #' @rdname show-methods

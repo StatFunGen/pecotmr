@@ -2034,15 +2034,14 @@ parseTraitIds <- function(traitId, data) {
     methodArgs,
     cfg
 ) {
-    jointTokens <- intersect(tokens, .fmMvsusieTokens())
+    jointTokens <- intersect(tokens, "mvsusie")
     if (length(studySpecs) == 0L || length(cfg$data) < 2L) {
         return(NULL)
     }
     if (is_in("fsusie", tokens) && (cfg$verbose %||% 1) >= 1) {
         inform(str_c(
             "jointCrossStudy: fsusie has no cross-study fit, so the ",
-            "individual-level studies are fitted across studies by the ",
-            "mvSuSiE methods alone."
+            "individual-level studies are fitted together by mvSuSiE alone."
         ))
     }
     if (length(jointTokens) == 0L) {
@@ -2490,20 +2489,19 @@ parseTraitIds <- function(traitId, data) {
 }
 
 # The study-axis specs on a MultiStudyQtlDataset's individual-level studies:
-# the mvSuSiE methods' weights over each group fineMappingPipeline() fits
+# the mvSuSiE weights over each group fineMappingPipeline() fits
 # across them, read off those fits (.twasAcrossStudyWeights()), each study
 # taken with its genotype-filter overrides applied, as fine-mapping took it.
 # NULL when no spec applies, fewer than two individual-level studies are
-# present, or no mvSuSiE method is asked for: fsusie has no fit across
+# present, or mvSuSiE is not requested: fsusie has no fit across
 # studies, and mr.mash is fitted on the groups here
 # (.twasDispatchStudySpecsJoint()).
 # @noRd
 .twasDispatchStudySpecsIndividual <- function(studySpecs, tokens, cfg) {
-    mvTokens <- intersect(tokens, .fmMvsusieTokens())
     if (
         length(studySpecs) == 0L ||
             length(cfg$data) < 2L ||
-            length(mvTokens) == 0L
+            !is_in("mvsusie", tokens)
     ) {
         return(NULL)
     }
@@ -2516,8 +2514,7 @@ parseTraitIds <- function(traitId, data) {
     )
     .twasAcrossStudyWeights(
         .twasStudyAxisGroups(studySpecs, studies, cfg),
-        cfg,
-        mvTokens
+        cfg
     )
 }
 

@@ -901,6 +901,12 @@ test_that("writeBed rejects something that is not a result collection", {
     expect_error(writeBed(list(), out), "at least one")
 })
 
+test_that("the fsusie BED schema requires retained curves", {
+    row <- .sc_makeFineMappingRow()
+    x <- QtlFineMappingResult("s", "c", "g", "fsusie", list(row))
+    expect_error(writeBed(x, tempfile(), schema = "fsusie"), "functional fields")
+})
+
 test_that("the fsusie schema is still complete when no fsusie rows exist", {
     data(qtlFineMappingExample)
     out <- withr::local_tempfile(fileext = ".bed")
@@ -1795,20 +1801,18 @@ test_that("both formats skip fine-mapping-derived weight rows alike", {
 test_that("fine-mapping rows are skipped under either spelling of the method", {
     # A pipeline labels a row by token (susieInf), learnTwasWeights() by snake
     # key (susie_inf). The skip list held only the snake keys, so a pipeline's
-    # SuSiE-inf and SuSiE-ash rows were exported as weights.
+    # SuSiE-inf rows were exported as weights.
     expect_equal(
         .twbIsFineMappingMethod(c(
             "susieInf",
             "susie_inf",
-            "susieAsh",
-            "susie_ash",
             "susie",
             "mvsusie",
             "fsusie",
             "lasso",
             "ensemble"
         )),
-        c(rep(TRUE, 7L), FALSE, FALSE)
+        c(rep(TRUE, 5L), FALSE, FALSE)
     )
 })
 

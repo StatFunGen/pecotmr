@@ -55,13 +55,19 @@ A numeric vector of length `ncol(X)` of variant weights, or for a
 \description{
 Fits an L0-regularized linear regression, a best subset of the variants,
 and returns the coefficient vector of the fit minimizing the
-cross-validation error: on L0Learn (\code{L0Learn::L0Learn.cvfit}, the
-default), at the (lambda, gamma) pair minimizing it, or on abess
+cross-validation error: on L0Learn (the default), at the (lambda, gamma)
+pair minimizing it, or on abess
 (\code{backend = "abess"}), at the support size minimizing it. The default
 penalty is "L0"; on L0Learn it can be "L0L1" or "L0L2" instead (with the
 gamma grid tuned through \code{methodArgs}), and abess fits "L0" alone.
 }
 \details{
+For squared error with an intercept, pecotmr fits each training fold
+with \code{L0Learn::L0Learn.fit} on the full fit's lambda grids. It
+scores held-out predictions including that fold's intercept. This
+corrects the reversed sign of the intercept in \code{L0Learn.cvfit}
+2.1.0. Other losses and fits without an intercept use the engine's CV.
+
 On abess a matrix \code{y}, a column per condition, is fitted across the
 conditions at once: a best subset of variants, each in the model for every
 condition or for none, each condition with its own effects, on its

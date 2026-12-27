@@ -117,9 +117,8 @@ spanning more than 20 Mb, as a whole chromosome does, draws a warning.}
 \itemize{
   \item A character vector of method tokens, e.g.
         \code{c("susie", "susieInf", "mvsusie")} (any subset of
-        \code{c("susie", "susieInf", "susieAsh", "mvsusie",
-        "mvsusieInf", "mvsusieAsh", "fsusie")}, subject to
-        per-class compatibility).
+        \code{c("susie", "susieInf", "ser", "mvsusie",
+        "fsusie")}, subject to per-class compatibility).
   \item A \code{\link{FineMappingMethodsParam}} record keyed by method
         token, where each value is a list of per-method kwargs to
         splice into the underlying fitter, e.g.
@@ -182,11 +181,10 @@ genotypes into one joint fit. Ignored for a single-range / cis
 (\code{traitId} + \code{cisWindow}) request.}
 
 \item{jointSpecification}{Optional joint-fit specification saying which
-axes the joint methods (\code{mvsusie}, \code{mvsusieInf},
-\code{mvsusieAsh} and \code{fsusie}) fit across. When NULL (the
-default) every method is fitted one (study, context, trait) at a time,
-and the joint methods stop the run, since they need this to say which
-conditions they fit together. Otherwise give a character vector of axes
+axes the joint methods (\code{mvsusie} and \code{fsusie}) fit across.
+When NULL (the default), the pipeline fits one (study, context, trait)
+at a time. Requesting either joint method without a specification stops
+the run. Otherwise give a character vector of axes
 (one spec) or a list of specs. A spec is a character vector drawn from
 \code{"study"}, \code{"context"} and \code{"trait"}, or
 \code{list(axes = <axes>, scope = <named list>)}, where \code{scope}
@@ -219,11 +217,9 @@ means effects equal per SD whatever the studies' sizes;
 \code{MvsusieOptions(standardize = TRUE)} restores mvsusieR's own
 scaling. \code{fsusie} has no cross-study fit.}
 
-\item{initializeWithSusieInf}{Logical. When \code{susieInf} is in
-\code{methods} alongside \code{susie} and/or \code{susieAsh}, whether the
-SuSiE-inf fit initialises the chained downstream method(s). Default
-\code{TRUE}. A choice between methods rather than a property of the
-credible sets, which is why it stands alone.}
+\item{initializeWithSusieInf}{If both \code{susieInf} and \code{susie}
+are requested, use the SuSiE-inf fit to initialise SuSiE (default
+\code{TRUE}).}
 
 \item{credibleSetParam}{How credible sets are built and reported, built with
   \code{\link{CredibleSetParam}}: \code{coverage} (default \code{0.95}),
@@ -245,8 +241,8 @@ credible sets, which is why it stands alone.}
   refit.}
 
 \item{fineMappingResult}{Optional existing \code{QtlFineMappingResult} or
-\code{GwasFineMappingResult} to use as a resume cache; tuples already
-present are not refit.}
+\code{GwasFineMappingResult} to use as a resume cache. Individual-level
+fits are recomputed if the recorded genotype scale differs from this run's.}
 
 \item{crossValidationParam}{Cross-validation settings, built with
   \code{\link{CrossValidationParam}}: \code{folds} (default \code{0}, no
@@ -315,8 +311,8 @@ default) screens nothing. The summary-statistics analog lives in
 \code{QtlDataset}, or the \code{QtlDataset} components of a
 \code{MultiStudyQtlDataset}. When \code{TRUE}
 (default \code{FALSE}), each multi-trait context's PCA-reduced phenotype is
-fine-mapped with univariate SuSiE on its top principal components (ports
-the legacy \code{fsusie.R} \code{susie_on_top_pc}). Each PC becomes a
+fine-mapped with univariate SuSiE on its top principal components.
+Each PC becomes a
 pseudo-trait row keyed \code{trait = "topPC\{i\}"}, \code{method =
 "susie"}. Single-trait contexts have no PCA and are skipped.}
 
@@ -432,14 +428,14 @@ summary-statistic settings, estimates each trait's first, on the
 variants and LD its fits read (see \code{\link{estimateLocalH2}}), the
 reference taken to share no samples with the study. A value is used
 floored at 0.001 and capped at 0.99, and a trait with no estimate keeps
-1, with a warning. It reaches \code{susie} and \code{susieAsh}, chained
+1, with a warning. It reaches \code{susie}, chained
 from \code{susieInf} or not, and the joint mvSuSiE fits, whose residual
 variances it sets condition by condition, with the correlations of the
 residual covariance of the run's mr.mash fit, or without one those
 \code{mvsusie_rss} estimates from the z-scores. \code{susieInf}
-re-estimates its residual variance every sweep, as \code{mvsusieInf}
-does from that start; \code{ser} takes none from it. A
-\code{residual_variance} set through \code{methods} wins.}
+re-estimates its residual variance every sweep. \code{ser} takes no
+residual variance. A \code{residual_variance} set through
+\code{methods} wins.}
 }
 \value{
 A \code{QtlFineMappingResult} keyed by \code{(study, context,
@@ -452,10 +448,7 @@ A \code{QtlFineMappingResult} keyed by \code{(study, context,
   the inputs name; inputs naming different builds are refused.
 }
 \description{
-S4-dispatched per-region fine-mapping entry point that
-  replaces the deprecated \code{univariateAnalysisPipeline},
-  \code{multivariateAnalysisPipeline}, \code{rssAnalysisPipeline},
-  and \code{susieRssPipeline} pipelines. Accepts:
+Fine-map each genomic region using the following inputs.
   \itemize{
     \item a \code{\link{QtlDataset}} for individual-level cohort
           fits (per-context / per-trait univariate SuSiE; joint
@@ -481,8 +474,6 @@ S4-dispatched per-region fine-mapping entry point that
           input; \code{susieR::susie_rss} (same) on RSS.}
     \item{\code{susieInf}}{\code{unmappable_effects = "inf"}
           variant of the same.}
-    \item{\code{susieAsh}}{\code{unmappable_effects = "ash"}
-          variant of the same.}
     \item{\code{ser}}{Single-effect regression via
           \code{susieR::susie_ser} on summary statistics
           (\code{z}, \code{n}); LD-free (no \code{R}, no \code{L}),
@@ -494,24 +485,6 @@ S4-dispatched per-region fine-mapping entry point that
           level input, \code{mvsusieR::mvsusie_rss} on sumstat input,
           over the groups \code{jointSpecification} makes, which it
           needs. Errors on \code{GwasSumStats} input.}
-    \item{\code{mvsusieInf}}{\code{unmappable_effects = "inf"} variant
-          of \code{mvsusie}, set by \code{\link{MvsusieInfOptions}}:
-          the polygenic effects are integrated out, with a covariance
-          across conditions that is estimated, zero between studies by
-          default. A study's conditions must be observed on the same
-          samples, as the pipeline fits them; \code{\link{fitMvsusie}}
-          refuses missing phenotypes within a study.}
-    \item{\code{mvsusieAsh}}{\code{unmappable_effects = "ash"} variant
-          of \code{mvsusie}, set by \code{\link{MvsusieAshOptions}}: as
-          susieAsh, the unmappable effects are fitted by mr.mash to the
-          residuals of the confident sparse effects, outside the LD
-          neighborhoods of the signals still being resolved, with a
-          Beta-Binomial slot prior on the single effects. Their prior
-          is the one \code{MvsusieAshOptions(unmappable_prior = )}
-          gives, else the run's mr.mash prior (the data-driven
-          matrices of its mr.mash fit and the canonical ones, over its
-          grid) when the run has one, else mvsusieR's. The same
-          observation rule as \code{mvsusieInf} applies.}
     \item{\code{fsusie}}{\code{fsusieR::susiF} joint fit over the
           groups \code{jointSpecification} makes, which it needs.
           Individual-level only; errors on any SumStats input.}
@@ -521,15 +494,9 @@ S4-dispatched per-region fine-mapping entry point that
   }
 }
 \section{Chained initialisation}{
- When \code{susieInf} is requested alongside
-  \code{susie} and/or \code{susieAsh} and
-  \code{initializeWithSusieInf = TRUE} (the default), the SuSiE-inf fit
-  is computed
-  first and used as initialisation
-  for the SuSiE / SuSiE-ash fits, mirroring the legacy
-  \code{univariateAnalysisPipeline} / \code{susieRssPipeline} chained init
-  behaviour. SuSiE-inf is dropped from the final result when the caller did
-  not explicitly request it (only used as init).
+ When both \code{susieInf} and \code{susie}
+  are requested, the SuSiE-inf fit initialises SuSiE unless
+  \code{initializeWithSusieInf = FALSE}.
 }
 
 \section{QC contract}{
@@ -540,6 +507,8 @@ S4-dispatched per-region fine-mapping entry point that
   per-entry processing runs every variant is guaranteed to be present in the
   LD panel and a local LD matrix can be built with
   \code{extractBlockGenotypes} + \code{computeLd("sample")}.
+  Regions flagged by \code{pipScreenSkipped} in the QC audit produce no
+  rows. If all regions are screened out, the result is empty.
 }
 
 \section{Optional resume cache}{
@@ -552,47 +521,6 @@ S4-dispatched per-region fine-mapping entry point that
   conditions only all together and by rows of that same group (their
   \code{jointStudies} / \code{jointContexts} / \code{jointTraits}), so a
   fit of the tuple in another group is refit rather than borrowed.
-}
-
-\section{Intentional behaviours dropped from the pre-stub pipelines}{
-
-The four pre-stub pipelines (\code{univariateAnalysisPipeline} /
-\code{multivariateAnalysisPipeline} / \code{rssAnalysisPipeline} /
-\code{susieRssPipeline}) carried several behaviours that are
-deliberately not ported here:
-\itemize{
-  \item TWAS weights computation (\code{twasWeights = TRUE} path):
-        lives in \code{\link{twasWeightsPipeline}} now.
-  \item Filtering knobs (now \code{genotypeFilterParam} /
-        \code{panelFilterParam}, \code{ldReferenceMetaFile}): individual-
-        level QC lives on the \code{QtlDataset} constructor; sumstat
-        QC lives in \code{summaryStatsQc()}. No filtering happens
-        inside this pipeline.
-  \item Diagnostic re-analysis paths
-        (\code{singleEffect} / \code{bayesianConditionalRegression}
-        reanalysis on the RSS path): these are not exposed as
-        dedicated method tokens. Callers who want a single-effect
-        fit can request it via per-method kwargs, e.g.
-        \code{methods = FineMappingMethodsParam(susie = list(L = 1))}
-        \code{methods} parameter).
-  \item \code{loadRssData} and explicit
-        \code{ldReferenceMetaFile} arguments: the new
-        \code{QtlSumStats} / \code{GwasSumStats} carry the
-        (already-QC'd) sumstats and \code{ldReference} directly.
-  \item Verbose \code{methodName} suffixing (e.g.
-        \code{"susie_rss_NO_QC"}, \code{"susie_rss_SLALOM_RAISS_imputed"}):
-        the method column on the returned collection
-        carries the bare token (\code{"susie"},
-        \code{"susieInf"}, \code{"mvsusie"}, ...) only. QC
-        provenance is recorded on the sumstats: \code{qcOptions()} and,
-        per row, \code{qcInfo()}.
-  \item An entry that \code{summaryStatsQc(pipCutoffToSkip = ...)} screened
-        out (recorded in its row's \code{pipScreenSkipped} column of
-        \code{qcInfo()}, and emptied to 0 variants) is \strong{skipped},
-        not fit: it produces no row and a message with the screen reason.
-        An all-screened collection yields a valid empty result rather than
-        an error.
-}
 }
 
 \section{Panel filters on the RSS path}{

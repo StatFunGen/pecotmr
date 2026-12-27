@@ -134,27 +134,6 @@ TwasWeightsRow <- function(
     )
 }
 
-# A row saved while rows recorded the variants their weights were fitted on
-# carries a `fitVariants` slot; the fits name their variants now, so the slot
-# is dropped.
-#' @rdname updateObject-methods
-#' @export
-setMethod(
-    "updateObject",
-    "TwasWeightsRow",
-    function(object, ..., verbose = FALSE) {
-        if (isTRUE(verbose)) {
-            message("updateObject(object = 'TwasWeightsRow')")
-        }
-        if (!is.null(attr(object, "fitVariants", exact = TRUE))) {
-            object <- `attr<-`(object, "fitVariants", NULL)
-        }
-        methods::callNextMethod(object, ..., verbose = verbose)
-    }
-)
-
-
-# ---- field accessors --------------------------------------------------------
 
 #' @rdname variantIds
 #' @export

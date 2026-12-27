@@ -271,14 +271,15 @@ test_that("susie*Weights refuse to fine-map when no fit is supplied", {
     X <- eqtlRegionExample$X[, 1:30]
     y <- eqtlRegionExample$yRes
     expect_error(susieWeights(X, y), "no 'susie' fit supplied")
-    expect_error(susieAshWeights(X, y), "no 'susieAsh' fit supplied")
     expect_error(susieInfWeights(X, y), "no 'susieInf' fit supplied")
 })
 
-test_that("susieWeights returns zeros when fit lacks alpha/mu", {
-    fake_fit <- list(pip = rep(0.01, 5))
-    result <- susieWeights(susieFit = fake_fit)
-    expect_equal(result, rep(0, 5))
+test_that("an incomplete SuSiE fit cannot stand in for a null effect", {
+    fit <- list(pip = c(0, 0), alpha = matrix(0.5, 1, 2))
+    expect_error(susieWeights(susieFit = fit), "required fields: mu")
+    fit$mu <- matrix(0, 1, 2)
+    expect_equal(susieWeights(susieFit = fit), c(0, 0))
+    expect_error(susieInfWeights(susieInfFit = fit), "required fields: theta")
 })
 
 test_that("susieWeights checks dimension mismatch", {
@@ -289,26 +290,6 @@ test_that("susieWeights checks dimension mismatch", {
         susieWeights(X = X, susieFit = fake_fit),
         "susieWeights: the fit is on 10 variants, but `X` has 5 columns"
     )
-})
-
-# =============================================================================
-# susieAshWeights
-# =============================================================================
-
-test_that("susieAshWeights returns zeros without proper fit structure", {
-    fake_fit <- list(pip = rep(0.01, 5))
-    result <- susieAshWeights(susieAshFit = fake_fit)
-    expect_equal(result, rep(0, 5))
-})
-
-# =============================================================================
-# susieInfWeights
-# =============================================================================
-
-test_that("susieInfWeights returns zeros without proper fit structure", {
-    fake_fit <- list(pip = rep(0.01, 5))
-    result <- susieInfWeights(susieInfFit = fake_fit)
-    expect_equal(result, rep(0, 5))
 })
 
 # ---- susieWeights ----
@@ -360,21 +341,17 @@ test_that("susieWeights with alpha, mu and scale factors calls coef.susie", {
     expect_true(any(result != 0))
 })
 
-# ---- susieAshWeights / susieInfWeights ----
-# The fit is each extractor's third argument (susieAshFit / susieInfFit).
-test_that("susieAshWeights / susieInfWeights error on dimension mismatch", {
+# ---- susieInfWeights ----
+test_that("susieInfWeights checks dimension mismatch", {
     mock_fit <- list(pip = c(0.1, 0.2))
     X <- matrix(rnorm(30), nrow = 10, ncol = 3)
-    for (fn in c("susieAshWeights", "susieInfWeights")) {
-        expect_error(
-            exec(fn, X, NULL, mock_fit),
-            "the fit is on 2 variants, but `X` has 3 columns",
-            info = fn
-        )
-    }
+    expect_error(
+        susieInfWeights(X, susieInfFit = mock_fit),
+        "the fit is on 2 variants, but `X` has 3 columns"
+    )
 })
 
-test_that("susieAshWeights / susieInfWeights add theta to the sparse part", {
+test_that("susieInfWeights adds theta to the sparse part", {
     # The weights are coef.susie() without its intercept: the mappable
     # effect colSums(alpha * mu) plus the fit's theta, on the X scale.
     p <- 4
@@ -390,9 +367,7 @@ test_that("susieAshWeights / susieInfWeights add theta to the sparse part", {
     )
     want <- (colSums(fit$alpha * fit$mu) + fit$theta) /
         fit$X_column_scale_factors
-    for (fn in c("susieAshWeights", "susieInfWeights")) {
-        expect_equal(exec(fn, NULL, NULL, fit), want, info = fn)
-    }
+    expect_equal(susieInfWeights(susieInfFit = fit), want)
 })
 
 # =============================================================================
@@ -561,39 +536,6 @@ test_that("formatFinemappingOutput does not duplicate top loci variants", {
     list(X = X, y = y)
 }
 
-test_that(".translate_legacy_top_loci_cs_columns renames pip_susie to pip", {
-    new_format <- data.frame(
-        variant_id = c("chr1:100:A:G", "chr1:200:A:G"),
-        pip_susie = c(0.9, 0.1),
-        CS_95_susie = c(1, 0),
-        pip_susie_inf = c(0.8, 0.2),
-        CS_95_susie_inf = c(1, 0),
-        stringsAsFactors = FALSE
-    )
-    out <- pecotmr:::.translateLegacyTopLociCsColumns(new_format)
-    expect_true("pip" %in% colnames(out))
-    expect_false("pip_susie" %in% colnames(out))
-    # The susieInf and CS columns are untouched
-    expect_true("pip_susie_inf" %in% colnames(out))
-    expect_true("CS_95_susie" %in% colnames(out))
-    expect_true("CS_95_susie_inf" %in% colnames(out))
-})
-
-test_that(".translate_legacy_top_loci_cs_columns leaves a pip column alone", {
-    legacy <- data.frame(
-        variant_id = c("chr1:100:A:G", "chr1:200:A:G"),
-        pip = c(0.9, 0.1),
-        cs_coverage_0.95 = c(1, 0),
-        stringsAsFactors = FALSE,
-        check.names = FALSE
-    )
-    out <- pecotmr:::.translateLegacyTopLociCsColumns(legacy)
-    expect_true("pip" %in% colnames(out))
-    expect_true("CS_95_susie" %in% colnames(out)) # legacy cs_coverage rename
-    expect_false("cs_coverage_0.95" %in% colnames(out))
-    expect_false("pip_susie" %in% colnames(out)) # no double-conversion
-})
-
 
 # ============================================================================
 # Unified top-loci (buildTopLoci): schema, CS columns and coverage handling
@@ -617,7 +559,7 @@ test_that(".translate_legacy_top_loci_cs_columns leaves a pip column alone", {
     "pip",
     "posterior_mean",
     "posterior_sd",
-    # The infinitesimal half of posterior_mean (susieInf / susieAsh), which
+    # The infinitesimal half of posterior_mean (susieInf), which
     # coef.susie() already summed into it; 0 for methods without one.
     "posterior_theta",
     "logBF",
@@ -852,30 +794,6 @@ test_that("buildTopLoci conditionIdx slices mvsusie's 3-D posterior", {
     expect_equal(tl1$pip, tl2$pip)
     # A 3-D fit without a conditionIdx leaves the per-variant posterior NA.
     expect_true(all(is.na(tl0$posterior_mean)))
-})
-
-test_that("buildTopLoci reads an mvsusieInf theta at its condition", {
-    set.seed(1)
-    alpha <- matrix(c(0.7, 0.2, 0.1, 0.6, 0.2, 0.2), nrow = 2L, ncol = 3L)
-    mu <- array(rnorm(12L), dim = c(2L, 3L, 2L))
-    # Variants x conditions, as mvsusieR gives the unmappable effects.
-    theta <- matrix(c(0.1, -0.2, 0.05, 0.3, 0, -0.1), 3L, 2L)
-    fit <- list(
-        alpha = alpha,
-        mu = mu,
-        mu2 = mu^2 + 0.1,
-        theta = theta,
-        pip = 1 - apply(1 - alpha, 2, prod)
-    )
-    tl <- buildTopLoci(
-        fit,
-        NULL,
-        variantNames = c("1:100:A:G", "1:200:C:T", "1:300:G:A"),
-        method = "mvsusieInf",
-        conditionIdx = 2L
-    )
-    expect_equal(tl$posterior_theta, theta[, 2L])
-    expect_equal(tl$posterior_mean, colSums(alpha * mu[,, 2]) + theta[, 2L])
 })
 
 test_that("buildTopLoci: mvsusie per-condition lfsr + effect (long)", {
@@ -1441,7 +1359,7 @@ test_that("PIP-only variants get '<method>_0' everywhere and purity 0", {
 
 test_that("CS indices are independent across susie and susieInf", {
     d <- .makeUnivariateData(seed = 21, effect_idx = c(15, 35))
-    fits <- fitSusieInfThenSusie(d$X, d$y)
+    fits <- .fm_testChain(d$X, d$y)
     post <- postprocessFinemappingFits(
         fits,
         dataX = d$X,
@@ -1521,7 +1439,7 @@ test_that("overlapping CSs of one method: a row per variant, smallest wins", {
 
 test_that("formatFinemappingOutput exposes exactly one top_loci field", {
     d <- .makeUnivariateData(seed = 23, effect_idx = c(15, 40))
-    fits <- fitSusieInfThenSusie(d$X, d$y)
+    fits <- .fm_testChain(d$X, d$y)
     post <- postprocessFinemappingFits(
         fits,
         dataX = d$X,
@@ -1690,7 +1608,7 @@ test_that("posterior_mean and posterior_sd are on the SUPPLIED X scale", {
         sqrt(pmax(colSums(fit$alpha * fit$mu2) - meanStd^2, 0))
     )))
 
-    # susieInf / susieAsh carry an infinitesimal term that coef.susie adds in;
+    # susieInf carries an infinitesimal term that coef.susie adds in;
     # dropping it would silently change what the posterior effect means.
     withTheta <- `$<-`(fit, "theta", c(0.1, -0.2, 0.05))
     expect_equal(
@@ -1814,49 +1732,6 @@ test_that("fsusieGetCs creates susie-like sets", {
 # =============================================================================
 context("fineMappingWrappers coverage")
 
-# ---- formatPipColumn / resolvePipColumn ----
-test_that("formatPipColumn prefixes the method", {
-    expect_equal(pecotmr:::formatPipColumn("susie"), "pip_susie")
-    expect_equal(pecotmr:::formatPipColumn("susieInf"), "pip_susieInf")
-})
-
-test_that("resolvePipColumn: NULL, empty, method, pip, single, multi", {
-    expect_null(pecotmr:::resolvePipColumn(NULL))
-    expect_null(pecotmr:::resolvePipColumn(data.frame(pip = numeric(0))))
-    # method-specific column present -> returned directly
-    expect_equal(
-        pecotmr:::resolvePipColumn(
-            data.frame(pip_susie = 0.1, pip_x = 0.2),
-            method = "susie"
-        ),
-        "pip_susie"
-    )
-    # method given but absent -> fall through to "pip"
-    expect_equal(
-        pecotmr:::resolvePipColumn(
-            data.frame(pip = 0.1, pip_x = 0.2),
-            method = "susie"
-        ),
-        "pip"
-    )
-    # plain "pip" present
-    expect_equal(
-        pecotmr:::resolvePipColumn(data.frame(pip = 0.1, pip_susie = 0.2)),
-        "pip"
-    )
-    # single pip_ column, no "pip"
-    expect_equal(
-        pecotmr:::resolvePipColumn(data.frame(pip_susie = 0.1)),
-        "pip_susie"
-    )
-    # multiple pip_ columns, no "pip", no method -> NULL (ambiguous)
-    expect_null(pecotmr:::resolvePipColumn(data.frame(
-        pip_a = 0.1,
-        pip_b = 0.2
-    )))
-})
-
-# ---- formatCsColumn / legacy column translation ----
 test_that("formatCsColumn formats whole, fractional coverage; refuses text", {
     expect_equal(pecotmr:::formatCsColumn(0.95, "susie"), "CS_95_susie")
     expect_equal(pecotmr:::formatCsColumn(0.7, "susie"), "CS_70_susie")
@@ -1870,24 +1745,6 @@ test_that("formatCsColumn formats whole, fractional coverage; refuses text", {
     )
 })
 
-test_that(".translateLegacyCsColumnName converts cs_coverage_*, passes rest", {
-    expect_null(pecotmr:::.translateLegacyCsColumnName(NULL))
-    expect_equal(
-        pecotmr:::.translateLegacyCsColumnName(c(
-            "cs_coverage_0.95",
-            "variant_id",
-            "cs_coverage_0.7"
-        )),
-        c("CS_95_susie", "variant_id", "CS_70_susie")
-    )
-})
-
-test_that(".translateLegacyTopLociCsColumns returns non-frames unchanged", {
-    x <- list(a = 1)
-    expect_identical(pecotmr:::.translateLegacyTopLociCsColumns(x), x)
-    expect_null(pecotmr:::.translateLegacyTopLociCsColumns(NULL))
-})
-
 # ---- .camelToSnakeMethod ----
 test_that(".camelToSnakeMethod handles NULL, empty and vectors of method ids", {
     expect_null(pecotmr:::.camelToSnakeMethod(NULL))
@@ -1896,11 +1753,9 @@ test_that(".camelToSnakeMethod handles NULL, empty and vectors of method ids", {
         pecotmr:::.camelToSnakeMethod(c(
             "susieInfRss",
             "mvsusie",
-            "susie",
-            "susieAsh",
-            "singleEffect"
+            "susie"
         )),
-        c("susie_inf_rss", "mvsusie", "susie", "susie_ash", "single_effect")
+        c("susie_inf_rss", "mvsusie", "susie")
     )
 })
 
@@ -1915,19 +1770,9 @@ test_that(".setFinemappingFitClass sets classes; handles NULL and unknown", {
         "mvsusie" %in%
             class(pecotmr:::.setFinemappingFitClass(list(a = 1), "mvsusie"))
     )
-    expect_true(
-        "susieRss" %in%
-            class(pecotmr:::.setFinemappingFitClass(
-                list(a = 1),
-                "singleEffect"
-            ))
-    )
-    expect_true(
-        "susieRss" %in%
-            class(pecotmr:::.setFinemappingFitClass(
-                list(a = 1),
-                "bayesianConditionalRegression"
-            ))
+    expect_s3_class(
+        pecotmr:::.setFinemappingFitClass(list(a = 1), "susieRss"),
+        "susieRss"
     )
     # unknown method -> class unchanged
     obj <- structure(list(a = 1), class = "foo")
@@ -1935,31 +1780,20 @@ test_that(".setFinemappingFitClass sets classes; handles NULL and unknown", {
 })
 
 # ---- prepareSusieFromInfArgs ----
-test_that("prepareSusieFromInfArgs sets none-branch defaults", {
+test_that("prepareSusieFromInfArgs initializes SuSiE from SuSiE-inf", {
     fit <- list(V = rep(1, 5))
-    a <- pecotmr:::prepareSusieFromInfArgs(list(), fit, refineDefault = TRUE)
+    a <- pecotmr:::prepareSusieFromInfArgs(
+        list(L = 3, L_greedy = 10),
+        fit
+    )
     expect_true(a$refine)
     expect_equal(a$unmappable_effects, "none")
     expect_identical(a$model_init, fit)
     expect_null(a$convergence_method)
-})
-
-test_that("prepareSusieFromInfArgs ash: convergence, L_greedy cap, refine", {
-    fit <- list(V = rep(1, 5))
-    a <- pecotmr:::prepareSusieFromInfArgs(
-        list(L = 3, L_greedy = 10),
-        fit,
-        refineDefault = TRUE,
-        unmappableEffects = "ash"
-    )
-    expect_equal(a$convergence_method, "pip")
     expect_equal(a$L_greedy, 3) # min(length(V) = 5, L = 3)
-    expect_equal(a$unmappable_effects, "ash")
-    # a preset refine is not overwritten by refineDefault
     b <- pecotmr:::prepareSusieFromInfArgs(
         list(refine = FALSE),
-        fit,
-        refineDefault = TRUE
+        fit
     )
     expect_false(b$refine)
 })
@@ -2105,6 +1939,8 @@ test_that("extractSumstats runs univariate regression, applies x/y scalars", {
     s2 <- pecotmr:::extractSumstats(X, y, yScalar = 2, xScalar = 1)
     expect_equal(s2$betahat, s1$betahat * 2)
     expect_equal(s2$sebetahat, s1$sebetahat * 2)
+    sx <- unname(apply(X, 2, sd))
+    expect_equal(extractSumstats(scale(X), y, xScalar = sx), s1)
 })
 
 # ---- computeCsTable / computeCsTables ----
@@ -2219,6 +2055,43 @@ test_that("trimFinemappingFit (susie) keeps selected effects, scalar slots", {
     expect_false("pip" %in% names(tr$sets_secondary[[1]]))
 })
 
+test_that("slim keeps TWAS weights even when all sparse effects vanish", {
+    fit <- list(
+        alpha = matrix(0.5, 1, 2),
+        mu = matrix(0, 1, 2),
+        V = 0,
+        theta = c(0.1, -0.2),
+        pip = c(0, 0),
+        X_column_scale_factors = c(2, 0.5)
+    )
+    slim <- .ppStoredFit(list(list()), fit, TRUE, 1e-9, "susieInf")
+    expect_identical(dim(slim$mu), c(0L, 2L))
+    expected <- susieInfWeights(susieInfFit = fit)
+    expect_equal(expected, c(0.05, -0.4))
+    expect_identical(susieWeights(susieFit = slim), expected)
+    expect_identical(susieInfWeights(susieInfFit = slim), expected)
+    rss <- susieInfRssWeights(
+        list(z = c(0, 0)),
+        susieInfRssFit = slim,
+        fitRetention = "none"
+    )
+    expect_identical(rss, expected)
+})
+
+test_that("trimming preserves small nonzero contributions to TWAS", {
+    fit <- list(
+        alpha = matrix(0.5, 2, 2),
+        mu = diag(c(1, 1e-11)),
+        V = c(1, 1e-10),
+        pip = c(0.5, 0.5)
+    )
+    slim <- .ppStoredFit(list(list()), fit, TRUE, 1e-9, "susie")
+    expect_identical(
+        susieWeights(susieFit = slim),
+        susieWeights(susieFit = fit)
+    )
+})
+
 test_that("trimFinemappingFit keeps non-effect-indexed reconciliation fields", {
     # sigma2 / null_index / converged / pi / XtXr are what make a TRIMMED fit
     # sufficient for variant-subset reconciliation, so they must survive the
@@ -2324,10 +2197,15 @@ test_that("trimFinemappingFit slices mvsusie's 3-D arrays and stores coef", {
     tr <- pecotmr:::trimFinemappingFit(fit, eff, "mvsusie", csTables)
     expect_equal(dim(tr$mu), c(1L, p, R))
     expect_equal(dim(tr$mu2), c(1L, p, R))
+    expect_equal(tr$mu2, fit$mu2[1, , , drop = FALSE])
+    fit$mu2 <- NULL
+    expect_equal(pecotmr:::.fmSecondMoment(fit), fit$mu2_diag)
     # mu2_diag has no reader once topLoci is built.
     expect_null(tr$mu2_diag)
     expect_equal(dim(tr$clfsr), c(1L, p, R))
     expect_equal(tr$coef, fake_coef[-1, , drop = FALSE])
+    rss <- trimFinemappingFit(fit, eff, "mvsusieRss", csTables)
+    expect_identical(rss$coef, tr$coef)
     expect_equal(class(tr), c("mvsusie", "susie"))
 })
 
@@ -2554,7 +2432,7 @@ test_that("postprocessFinemappingFit.susiF handles an fsusie fit with no CS", {
 test_that("postprocessFinemappingFit.susieInf labels CSs with susie_inf_", {
     skip_if_not_installed("susieR")
     d <- .makeUnivariateData(seed = 7, n = 200, p = 8, effect_idx = c(2))
-    fits <- fitSusieInfThenSusie(d$X, d$y)
+    fits <- .fm_testChain(d$X, d$y)
     res <- pecotmr:::postprocessFinemappingFit(
         fits$susieInf,
         method = "susieInf",
@@ -2662,30 +2540,6 @@ test_that("lbfToAlpha handles a single-column matrix", {
     expect_equal(dim(res), c(3L, 1L))
     # single column -> the only entry carries all weight
     expect_true(all(res == 1))
-})
-
-# ---- fitSusieInfThenSusie ----
-test_that("fitSusieInfThenSusie returns classed susie and susieInf fits", {
-    skip_if_not_installed("susieR")
-    d <- .makeUnivariateData(seed = 3, n = 200, p = 8, effect_idx = c(4))
-    fits <- fitSusieInfThenSusie(d$X, d$y)
-    expect_named(fits, c("susie", "susieInf"))
-    expect_true("susie" %in% class(fits$susie))
-    expect_true("susieInf" %in% class(fits$susieInf))
-    expect_length(fits$susie$pip, ncol(d$X))
-})
-
-test_that("fitSusieInfThenSusie reuses fittedModels without refitting", {
-    skip_if_not_installed("susieR")
-    d <- .makeUnivariateData(seed = 3, n = 200, p = 8, effect_idx = c(4))
-    fits <- fitSusieInfThenSusie(d$X, d$y)
-    again <- fitSusieInfThenSusie(
-        d$X,
-        d$y,
-        fittedModels = list(susie = fits$susie, susieInf = fits$susieInf)
-    )
-    expect_equal(unname(again$susie$pip), unname(fits$susie$pip))
-    expect_equal(unname(again$susieInf$pip), unname(fits$susieInf$pip))
 })
 
 # ---- thin fit wrappers (mvSuSiE / fSuSiE) ----
@@ -2945,12 +2799,6 @@ test_that("a variant a condition has no data on has posterior mean 0", {
     expect_equal(sum(zeroed$mu2_diag == 0), 2L)
     expect_equal(which(is.na(zeroed$conditional_lfsr)), c(7L, 8L))
     expect_equal(zeroed$lfsr, replace(fit$lfsr, lacked, NA))
-    # In an mvsusieInf fit, its unmappable effect there is 0 too.
-    infFit <- list_assign(fit, theta = matrix(1, 2L, 2L))
-    expect_equal(
-        pecotmr:::.mvsusieZeroLackedFit(infFit, lacked)$theta,
-        replace(infFit$theta, lacked, 0)
-    )
     # A fit of no effect holds NA where the lfsr arrays would be.
     none <- list_assign(fit, conditional_lfsr = NA)
     expect_identical(
@@ -3011,23 +2859,6 @@ test_that("a credible set's purity is read over the members with data", {
             coverage = 0.95,
             min_abs_corr = 0.5
         )
-    )
-})
-
-test_that("an unmappable-effects fit refuses missing phenotypes in a study", {
-    .fm_skipIfNoMvsusieInf()
-    data(multiTraitData, envir = environment())
-    Y <- multiTraitData$Y[, 1:2]
-    # Two conditions on the same samples, one of them missing a few.
-    Y[1:5, 2L] <- NA
-    expect_error(
-        fitMvsusie(
-            X = multiTraitData$X[, 1:20],
-            Y = Y,
-            prior_variance = buildMvsusieMixturePrior(R = 2L),
-            methodArgs = MvsusieInfOptions(max_iter = 5)
-        ),
-        "missing values within outcomes measured on the same samples"
     )
 })
 
@@ -3122,9 +2953,6 @@ test_that("susieInfRssWeights adds the fit's infinitesimal theta", {
     R <- diag(p)
     z <- rnorm(p)
     stat <- list(z = z, n = rep(n, p), variantNames = .rrwIds(p))
-    # The fit fineMappingPipeline() makes for susieInf: it carries theta, the
-    # infinitesimal effects. A plain susie_rss() fit has no theta, and the
-    # extractor returns all-zero weights for it.
     fit <- suppressMessages(susieR::susie_rss(
         z = z,
         R = R,
@@ -3144,38 +2972,6 @@ test_that("susieInfRssWeights adds the fit's infinitesimal theta", {
     expect_equal(
         w,
         (colSums(fit$alpha * fit$mu) + drop(fit$theta)) /
-            fit$X_column_scale_factors
-    )
-})
-
-test_that("susieAshRssWeights adds the fit's ash theta", {
-    skip_if_not_installed("susieR")
-    .skipIfSusieRPredates("compute_theta_fitted", "the ash theta's scale fix")
-    f <- .rrwStatLd()
-    # The fit fineMappingPipeline() makes for susieAsh: it carries theta, the
-    # ash-shrunk unmappable effects. A plain susie_rss() fit has no theta,
-    # and the extractor returns all-zero weights for it.
-    fit <- suppressMessages(susieR::susie_rss(
-        z = f$stat$z,
-        R = f$LD,
-        n = median(f$stat$n),
-        L = 5,
-        unmappable_effects = "ash"
-    ))
-    expect_true(any(fit$theta != 0))
-    w <- susieAshRssWeights(
-        f$stat,
-        f$ldReference,
-        susieAshRssFit = fit,
-        fitRetention = "none"
-    )
-    # coef.susie(): the sparse alpha * mu effects, each weighted by its slot
-    # weight (the slot prior ash runs with), plus theta, divided by the scale
-    # factors.
-    slotWeights <- fit$slot_weights %||% rep(1, nrow(fit$alpha))
-    expect_equal(
-        w,
-        (colSums(slotWeights * fit$alpha * fit$mu) + fit$theta) /
             fit$X_column_scale_factors
     )
 })
@@ -3299,58 +3095,15 @@ test_that("the mvSuSiE RSS weights read a stored fit's coefficients", {
         mvsusieRssWeights(m$stat, mvsusieRssFit = stored),
         stored$coef
     )
-    expect_equal(
-        mvsusieInfRssWeights(m$stat, mvsusieInfRssFit = stored),
-        stored$coef
-    )
-    expect_error(
-        mvsusieInfRssWeights(m$stat),
-        "`mvsusieInfRssFit` is required"
-    )
     fewer <- list_assign(
         m$stat,
         z = m$stat$z[-1L, ],
         variantNames = m$stat$variantNames[-1L]
     )
     expect_error(
-        mvsusieInfRssWeights(fewer, mvsusieInfRssFit = stored),
-        "mvsusieInfRss fit has 6 variants but the statistics describe 5"
+        mvsusieRssWeights(fewer, mvsusieRssFit = stored),
+        "mvsusieRss fit has 6 variants but the statistics describe 5"
     )
-})
-
-test_that("fitMvsusieRss fits unmappable effects on an LD factor", {
-    .fm_skipIfNoMvsusieInf()
-    d <- .rrwPanelStat()
-    ids <- d$stat$variantNames
-    ldFactor <- pecotmr:::.ldFactorFromRef(d$panel, ids, "test")
-    k <- nrow(ldFactor)
-    # Statistics consistent with the LD, z = R b + e with e ~ N(0, R) drawn
-    # through the factor: on this rank-deficient LD, susie-inf fails on
-    # statistics outside its column space, in susieR as in mvsusieR.
-    withr::local_seed(4L)
-    draw <- function(b) {
-        effects <- replace(numeric(length(ids)), c(3L, 20L), b)
-        signal <- ldFactor %*% effects + sqrt(k - 1) * stats::rnorm(k)
-        as.vector(crossprod(ldFactor, signal)) / (k - 1)
-    }
-    Z <- cbind(a = draw(c(8, -6)), b = draw(c(6, -6)))
-    fitOn <- function(...) {
-        suppressMessages(fitMvsusieRss(
-            Z,
-            N = 500,
-            prior_variance = buildMvsusieMixturePrior(R = 2L),
-            methodArgs = MvsusieInfRssOptions(verbose = FALSE),
-            ...
-        ))
-    }
-    # The panel's genotypes as the factor of its LD fit as its matrix does.
-    viaFactor <- fitOn(X = ldFactor)
-    viaMatrix <- fitOn(R = pecotmr:::.ldFromRef(d$panel, ids, "test"))
-    expect_gt(viaFactor$pip[[20L]], 0.9)
-    expect_equal(viaFactor$pip, viaMatrix$pip, tolerance = 1e-6)
-    expect_equal(viaFactor$theta, viaMatrix$theta, tolerance = 1e-6)
-    expect_equal(viaFactor$tau2, viaMatrix$tau2, tolerance = 1e-6)
-    expect_equal(dim(viaFactor$tau2), c(2L, 2L))
 })
 
 test_that("fitMvsusieRss reads exactly one LD form", {
@@ -3396,199 +3149,15 @@ test_that("mvsusieWeights errors when mvsusieR package is not available", {
     expect_error(mvsusieWeights(mvsusieFit = list(alpha = 1)), "mvsusieR")
 })
 
-test_that("mvsusieInfWeights reads the fit, its unmappable effects included", {
-    skip_if_not_installed("mvsusieR")
-    stored <- list(coef = matrix(1:6 / 10, 3L, 2L))
-    expect_equal(mvsusieInfWeights(mvsusieInfFit = stored), stored$coef)
-    kept <- mvsusieInfWeights(mvsusieInfFit = stored, fitRetention = "slim")
-    expect_identical(attr(kept, "fit")$coef, stored$coef)
-    expect_error(mvsusieInfWeights(), "`mvsusieInfFit` is required")
-    .fm_skipIfNoMvsusieInf()
-    data(multiTraitData, envir = environment())
-    fit <- fitMvsusie(
-        X = multiTraitData$X[, 1:60],
-        Y = multiTraitData$Y[, 1:2],
-        prior_variance = buildMvsusieMixturePrior(R = 2L),
-        methodArgs = MvsusieInfOptions(max_iter = 50)
-    )
-    expect_equal(dim(fit$theta), c(60L, 2L))
-    effects <- map(seq_len(nrow(fit$alpha)), function(l) {
-        fit$alpha[l, ] * fit$mu[l, , ]
-    })
-    expect_equal(
-        unname(mvsusieInfWeights(mvsusieInfFit = fit)),
-        unname((reduce(effects, `+`) + fit$theta) / fit$X_column_scale_factors)
-    )
-})
-
-test_that("unmappable effects belong to the mvsusieInf method", {
-    expect_error(
-        MvsusieOptions(unmappable_effects = "inf"),
-        "`unmappable_effects` -> the method: `mvsusieInf`"
-    )
-    expect_error(
-        MvsusieRssOptions(unmappable_effects = "inf"),
-        "`unmappable_effects` -> the method: `mvsusieInf`"
-    )
-    expect_error(
-        MvsusieInfOptions(unmappable_effects = "none"),
-        "unmappable_effects"
-    )
-    # Its own value again sets nothing, as a record read back from YAML
-    # gives it
-    expect_identical(
-        MvsusieInfOptions(unmappable_effects = "inf", max_iter = 5L),
-        MvsusieInfOptions(max_iter = 5L)
-    )
-    expect_identical(
-        MvsusieInfRssOptions(unmappable_effects = "inf"),
-        MvsusieInfRssOptions()
-    )
-    .fm_skipIfNoMvsusieInf()
-    expect_identical(as.list(MvsusieInfOptions())$unmappable_effects, "inf")
-    rssArgs <- as.list(MvsusieInfRssOptions(max_iter = 5L))
-    expect_identical(rssArgs$unmappable_effects, "inf")
-    expect_identical(rssArgs$max_iter, 5L)
-})
-
-test_that("mvsusieAshWeights reads the fit, theta and slot weights included", {
-    skip_if_not_installed("mvsusieR")
-    stored <- list(coef = matrix(1:6 / 10, 3L, 2L))
-    expect_equal(mvsusieAshWeights(mvsusieAshFit = stored), stored$coef)
-    expect_error(mvsusieAshWeights(), "`mvsusieAshFit` is required")
-    m <- .rrwMulti(n = 60, p = 6, K = 2)
-    stored6 <- list(coef = matrix(seq_len(12L) / 10, 6L, 2L))
-    expect_equal(
-        mvsusieAshRssWeights(m$stat, mvsusieAshRssFit = stored6),
-        stored6$coef
-    )
-    expect_error(
-        mvsusieAshRssWeights(m$stat),
-        "`mvsusieAshRssFit` is required"
-    )
-    .fm_skipIfNoMvsusieAsh()
-    data(multiTraitData, envir = environment())
-    observed <- stats::complete.cases(multiTraitData$Y)
-    fit <- suppressMessages(fitMvsusie(
-        X = multiTraitData$X[observed, 1:40],
-        Y = multiTraitData$Y[observed, 1:2],
-        prior_variance = buildMvsusieMixturePrior(R = 2L),
-        methodArgs = MvsusieAshOptions(max_iter = 10)
-    ))
-    expect_equal(dim(fit$theta), c(40L, 2L))
-    expect_length(fit$c_hat, nrow(fit$alpha))
-    effects <- map(seq_len(nrow(fit$alpha)), function(l) {
-        fit$c_hat[l] * fit$alpha[l, ] * fit$mu[l, , ]
-    })
-    expect_equal(
-        unname(mvsusieAshWeights(mvsusieAshFit = fit)),
-        unname((reduce(effects, `+`) + fit$theta) / fit$X_column_scale_factors)
-    )
-})
-
-test_that("unmappable effects by adaptive shrinkage belong to mvsusieAsh", {
-    expect_error(
-        MvsusieOptions(unmappable_effects = "ash"),
-        "`mvsusieAsh` for unmappable"
-    )
-    expect_error(
-        MvsusieAshOptions(unmappable_effects = "none"),
-        "unmappable_effects"
-    )
-    expect_error(
-        MvsusieAshOptions(unmappable_effects = "inf"),
-        "unmappable_effects"
-    )
-    expect_identical(
-        MvsusieAshRssOptions(unmappable_effects = "ash"),
-        MvsusieAshRssOptions()
-    )
-    .fm_skipIfNoMvsusieAsh()
-    expect_identical(as.list(MvsusieAshOptions())$unmappable_effects, "ash")
-    rssArgs <- as.list(MvsusieAshRssOptions(max_iter = 5L))
-    expect_identical(rssArgs$unmappable_effects, "ash")
-    expect_identical(rssArgs$max_iter, 5L)
-})
-
-test_that("mvsusieAsh's unmappable effects take the run's mr.mash prior", {
-    .fm_skipIfNoMvsusieAsh()
-    conditions <- c("a", "b")
-    U <- list(
-        tPCA = matrix(
-            c(1, 0.5, 0.5, 1),
-            2L,
-            dimnames = list(conditions, conditions)
-        )
-    )
-    mvPrior <- list(
-        dataDrivenPriorMatrices = list(U = U),
-        canonicalPriorMatrices = TRUE
-    )
-    ss <- list(
-        Bhat = matrix(c(0.1, -0.2, 0.05, 0.3, 0.1, -0.1), 3L),
-        Shat = matrix(0.05, 3L, 2L)
-    )
-    S0 <- pecotmr:::.fmAshThetaPrior(
-        "mvsusieAsh",
-        mvPrior,
-        conditions,
-        ss,
-        NULL
-    )
-    expect_equal(
-        S0,
-        buildMrmashPriorMatrices(
-            Bhat = ss$Bhat,
-            Shat = ss$Shat,
-            dataDrivenPriorMatrices = list(U = U),
-            canonicalPriorMatrices = TRUE
-        )$S0
-    )
-    # The run's matrices on the group's conditions only
-    wider <- c(conditions, "c")
-    U3 <- list(
-        tPCA = matrix(0.2, 3L, 3L, dimnames = list(wider, wider)) +
-            diag(0.8, 3L)
-    )
-    S3 <- pecotmr:::.fmAshThetaPrior(
-        "mvsusieAsh",
-        list(dataDrivenPriorMatrices = list(U = U3)),
-        conditions,
-        ss,
-        NULL
-    )
-    expect_true(all(map_lgl(S3, function(S) all(dim(S) == 2L))))
-    # None for the other methods, without an mr.mash fit, or when the
-    # options give one; the statistics are then never computed
-    expect_null(pecotmr:::.fmAshThetaPrior(
-        "mvsusieInf",
-        mvPrior,
-        conditions,
-        stop("unused"),
-        NULL
-    ))
-    expect_null(pecotmr:::.fmAshThetaPrior(
-        "mvsusieAsh",
-        list(),
-        conditions,
-        stop("unused"),
-        NULL
-    ))
-    expect_null(pecotmr:::.fmAshThetaPrior(
-        "mvsusieAsh",
-        mvPrior,
-        conditions,
-        stop("unused"),
-        MvsusieAshOptions(unmappable_prior = S0)
-    ))
-    # With a single scale, mvsusieR builds the prior from the shape
-    expect_null(pecotmr:::.fmAshThetaPrior(
-        "mvsusieAsh",
-        mvPrior,
-        conditions,
-        stop("unused"),
-        list(unmappable_scale = "single")
-    ))
+test_that("mvSuSiE options require the sparse model on both input paths", {
+    for (options in list(MvsusieOptions, MvsusieRssOptions)) {
+        for (model in c("inf", "ash")) {
+            expect_error(
+                options(unmappable_effects = model),
+                "pecotmr supports only sparse mvSuSiE fits"
+            )
+        }
+    }
 })
 
 test_that("posterior summaries weight each effect by its slot weight", {
@@ -3766,6 +3335,11 @@ test_that("fsusieWeights gives a variants x features matrix, rows named", {
     expect_equal(nrow(W), ncol(obj$X))
     expect_equal(ncol(W), ncol(obj$Y))
     expect_equal(rownames(W), colnames(obj$X))
+    slim <- .trimAddFsusie(list(), obj$fit)
+    expect_identical(
+        fsusieWeights(fsusieFit = slim, variantIds = colnames(obj$X)),
+        W
+    )
 })
 
 test_that("computeCsTable (fsusie): within-CS purity, not cal_cor_cs", {
@@ -4560,37 +4134,26 @@ test_that("susieRss weight extraction rejects a fit of another block", {
         ),
         "susieRss fit has 2 variants but the statistics describe 3"
     )
-    # With nothing to compare against, the fit is taken as it is.
-    expect_equal(
+    expect_error(
         pecotmr:::.susieRssExtractWeights(
             fit = list(pip = c(0.1, 0.2)),
             nVariants = NA_integer_,
             requiredFields = c("alpha", "mu")
         ),
-        c(0, 0)
+        "required fields: alpha, mu"
     )
-})
-
-test_that("susieRss weights are zero when the fit lacks coefficient fields", {
-    # Without alpha/mu there is nothing to form coefficients from, so the
-    # contribution is zero rather than an error or a partial answer.
-    w <- pecotmr:::.susieRssExtractWeights(
-        fit = list(pip = c(0.1, 0.2, 0.3)),
-        nVariants = 3L,
-        requiredFields = c("alpha", "mu", "X_column_scale_factors")
-    )
-    expect_equal(w, c(0, 0, 0))
 })
 
 test_that("susieRss weights carry the fit when asked to retain it", {
+    fit <- list(pip = c(0.5, 0.5), alpha = matrix(0.5, 1, 2), mu = matrix(1, 1, 2))
     w <- pecotmr:::.susieRssExtractWeights(
-        fit = list(pip = c(0.1, 0.2, 0.3)),
-        nVariants = 3L,
-        requiredFields = "absentField",
+        fit = fit,
+        nVariants = NA_integer_,
+        requiredFields = c("alpha", "mu"),
         fitRetention = "slim"
     )
-    expect_false(is.null(attr(w, "fit")))
-    expect_equal(attr(w, "fit")$pip, c(0.1, 0.2, 0.3))
+    expect_equal(attr(w, "fit")$pip, fit$pip)
+    expect_equal(as.numeric(w), c(0.5, 0.5))
 })
 
 test_that("buildTopLoci rejects variant ids it cannot place", {
@@ -4923,53 +4486,10 @@ test_that("the fsusie fast path uses a trimmed fit's precomputed coef", {
 
 # ===========================================================================
 # Per-token fit dispatch
-#
-# susieInf is fitted whenever another token chains from it, but it is only
-# EMITTED as its own result when the caller asked for it. These are the two
-# arms of that distinction.
 # ===========================================================================
-
-test_that("susieInf is skipped as a result when it was only a chain input", {
-    # Requesting susie alone with initializeWithSusieInf still fits an inf
-    # model to chain from, but keepInf is FALSE so it must not surface as
-    # its own method.
-    chainOnly <- pecotmr:::.fmResolveSusieChain("susie", TRUE)
-    expect_false(chainOnly$keepInf)
-    expect_null(pecotmr:::.fmXFitOne(
-        "susieInf",
-        chainOnly,
-        "INFFIT",
-        X = NULL,
-        y = NULL,
-        coverage = 0.95,
-        methodArgs = list(),
-        verbose = 0,
-        ctx = "c1",
-        tid = "t1"
-    ))
-    expect_null(pecotmr:::.fmRssFitOne(
-        "susieInf",
-        chainOnly,
-        "INFFIT",
-        z = NULL,
-        ld = list(),
-        n = 100L,
-        coverage = 0.95,
-        methodArgs = list(),
-        verbose = 0,
-        label = "lab",
-        susieRssParam = SusieRssParam(
-            rFinite = NULL,
-            rMismatch = NULL,
-            control = NULL,
-            serFallback = FALSE
-        )
-    ))
-})
 
 test_that("susieInf is returned as its own fit when it was requested", {
     asked <- pecotmr:::.fmResolveSusieChain(c("susie", "susieInf"), TRUE)
-    expect_true(asked$keepInf)
     expect_equal(
         pecotmr:::.fmXFitOne(
             "susieInf",
@@ -5059,17 +4579,11 @@ test_that("includeAllCs widens to every effect rather than the kept ones", {
 })
 
 test_that("susie weight extraction can carry the fit alongside the weights", {
-    w <- pecotmr:::.susieExtractWeights(
-        fit = list(pip = c(0.1, 0.2)),
-        X = NULL,
-        requiredFields = "absentField",
-        fitRetention = "slim"
-    )
-    expect_equal(attr(w, "fit")$pip, c(0.1, 0.2))
-    # Without the required fields the weights are zero, not an error.
-    expect_equal(as.numeric(w), c(0, 0))
+    fit <- list(pip = c(0.5, 0.5), alpha = matrix(0.5, 1, 2), mu = matrix(1, 1, 2))
+    w <- susieWeights(susieFit = fit, fitRetention = "slim")
+    expect_equal(attr(w, "fit")$pip, fit$pip)
+    expect_equal(as.numeric(w), c(0.5, 0.5))
 })
-
 
 # ===========================================================================
 # Conditional lfsr fill
@@ -5143,26 +4657,11 @@ test_that(".fmXFitOne threads the shared susieInf fit into chained tokens", {
             tid = "t1"
         )$chained
     )
-    # susieAsh is not in this chain, so it fits from scratch.
+    chain <- pecotmr:::.fmResolveSusieChain(c("susie", "susieInf"), FALSE)
     expect_false(
         pecotmr:::.fmXFitOne(
-            "susieAsh",
+            "susie",
             chain,
-            list(S = TRUE),
-            X = NULL,
-            y = NULL,
-            coverage = 0.95,
-            methodArgs = list(),
-            verbose = 0,
-            ctx = "c1",
-            tid = "t1"
-        )$chained
-    )
-    chainAsh <- pecotmr:::.fmResolveSusieChain(c("susieAsh", "susieInf"), TRUE)
-    expect_true(
-        pecotmr:::.fmXFitOne(
-            "susieAsh",
-            chainAsh,
             list(S = TRUE),
             X = NULL,
             y = NULL,
@@ -5253,10 +4752,10 @@ test_that(".fmFitRssBlock skips a token that produced no fit", {
         z = NULL,
         ld = list(),
         n = 100L,
-        toRun = c("susie", "susieAsh"),
+        toRun = c("susie", "ser"),
         initializeWithSusieInf = FALSE
     )
-    expect_equal(names(out), "susieAsh")
+    expect_equal(names(out), "ser")
 })
 
 test_that("computeCsTables falls back to 0.95 when nothing supplies coverage", {
@@ -5539,10 +5038,6 @@ test_that("susie*Weights: fitRetention / stat / methodArgs guards fire", {
         "must be a character vector"
     )
     expect_error(
-        susieAshWeights(fitRetention = 1L),
-        "must be a character vector"
-    )
-    expect_error(
         susieInfWeights(fitRetention = "sometimes"),
         "must be one of"
     )
@@ -5552,10 +5047,6 @@ test_that("susie*Weights: fitRetention / stat / methodArgs guards fire", {
     )
     expect_error(
         susieInfRssWeights(stat = "nope"),
-        "stat.*Must be of type 'list'"
-    )
-    expect_error(
-        susieAshRssWeights(stat = "nope"),
         "stat.*Must be of type 'list'"
     )
 })
@@ -5778,7 +5269,7 @@ test_that(".fmFoldWeightsMv: NULL mvPrior uses buildMvsusieMixturePrior", {
             },
             .package = "pecotmr"
         )
-        pecotmr:::.fmFoldWeightsMv("mvsusie", Xtr, Ytr, 0.95, NULL, NULL)
+        pecotmr:::.fmFoldWeightsMv(Xtr, Ytr, 0.95, NULL, NULL)
     })
     expect_equal(args$R, 2L)
     expect_equal(args$include_indices, c("c1", "c2"))
@@ -5957,31 +5448,9 @@ test_that(".fmFitSusieIndiv: a chained token starts from the susieInf fit", {
         susie = .fmp_capturingSusie(captured),
         .package = "susieR"
     )
-    # prepareSusieFromInfArgs writes the susieInf fit into model_init and sets
-    # each token's unmappable_effects.
-    unmappable <- c(susie = "none", susieAsh = "ash")
-    for (token in names(unmappable)) {
-        pecotmr:::.fmFitSusieIndiv(X, y, token, chainFromInf = infFit)
-        expect_identical(captured$lastArgs$model_init, infFit, info = token)
-        expect_equal(
-            captured$lastArgs$unmappable_effects,
-            unmappable[[token]],
-            info = token
-        )
-    }
-})
-
-test_that(".fmFitSusieIndiv unchained susieAsh: pip convergence", {
-    captured <- new.env(parent = emptyenv())
-    X <- matrix(rnorm(20), 10, 2)
-    y <- rnorm(10)
-    local_mocked_bindings(
-        susie = .fmp_capturingSusie(captured),
-        .package = "susieR"
-    )
-    pecotmr:::.fmFitSusieIndiv(X, y, "susieAsh")
-    expect_equal(captured$lastArgs$convergence_method, "pip")
-    expect_equal(captured$lastArgs$unmappable_effects, "ash")
+    pecotmr:::.fmFitSusieIndiv(X, y, "susie", chainFromInf = infFit)
+    expect_identical(captured$lastArgs$model_init, infFit)
+    expect_equal(captured$lastArgs$unmappable_effects, "none")
 })
 
 test_that(".fmFitSusieIndiv: rejects non-SuSiE-family token", {
@@ -6021,30 +5490,9 @@ test_that(".fmFitSusieRss: a chained token starts from the susieInf fit", {
         susie_rss = .fmp_capturingSusieRss(captured),
         .package = "susieR"
     )
-    unmappable <- c(susie = "none", susieAsh = "ash")
-    for (token in names(unmappable)) {
-        pecotmr:::.fmFitSusieRss(z, R, n, token, chainFromInf = infFit)
-        expect_identical(captured$lastArgs$model_init, infFit, info = token)
-        expect_equal(
-            captured$lastArgs$unmappable_effects,
-            unmappable[[token]],
-            info = token
-        )
-    }
-})
-
-test_that(".fmFitSusieRss unchained susieAsh: pip convergence", {
-    captured <- new.env(parent = emptyenv())
-    z <- rnorm(3)
-    R <- diag(3)
-    n <- 1000
-    local_mocked_bindings(
-        susie_rss = .fmp_capturingSusieRss(captured),
-        .package = "susieR"
-    )
-    pecotmr:::.fmFitSusieRss(z, R, n, "susieAsh")
-    expect_equal(captured$lastArgs$convergence_method, "pip")
-    expect_equal(captured$lastArgs$unmappable_effects, "ash")
+    pecotmr:::.fmFitSusieRss(z, R, n, "susie", chainFromInf = infFit)
+    expect_identical(captured$lastArgs$model_init, infFit)
+    expect_equal(captured$lastArgs$unmappable_effects, "none")
 })
 
 test_that(".fmFitSusieRss: rejects non-SuSiE-family token", {
@@ -6372,10 +5820,6 @@ test_that("the RSS weight extractors refuse to fine-map themselves", {
         susieInfRssWeights(stat = list(z = 1)),
         "susieInfRssWeights: no 'susieInf' fit supplied"
     )
-    expect_error(
-        susieAshRssWeights(stat = list(z = 1)),
-        "susieAshRssWeights: no 'susieAsh' fit supplied"
-    )
 })
 
 # ---------------------------------------------------------------------------
@@ -6537,92 +5981,5 @@ test_that("computeCsCorrelation refuses an LD-free summary-statistics source", {
     expect_error(
         computeCsCorrelation(fe, pecotmr:::.withRowLdRefs(mc, NULL)),
         "carries no LD reference"
-    )
-})
-
-test_that(".fmUnmappableShape collapses the mash prior by its weights", {
-    U <- list(
-        a = matrix(c(1, 0.5, 0.5, 1), 2, dimnames = rep(list(c("x", "y")), 2)),
-        b = matrix(c(2, 0, 0, 1), 2, dimnames = rep(list(c("x", "y")), 2))
-    )
-    mvPrior <- list(
-        dataDrivenPriorMatrices = list(U = U, w = c(a = 0.75, b = 0.25))
-    )
-    U0 <- .fmUnmappableShape("mvsusieInf", mvPrior, c("x", "y"), list())
-    expect_equal(U0, 0.75 * U$a + 0.25 * U$b)
-    # Without weights, equal ones; a given one wins
-    noW <- list(dataDrivenPriorMatrices = list(U = U))
-    expect_equal(
-        .fmUnmappableShape("mvsusieInf", noW, c("x", "y"), list()),
-        0.5 * U$a + 0.5 * U$b
-    )
-    expect_null(.fmUnmappableShape(
-        "mvsusieInf",
-        mvPrior,
-        c("x", "y"),
-        list(unmappable_variance = diag(2))
-    ))
-    # mvsusieAsh takes it as the shape whose scale is pooled
-    # (unmappable_scale "single" or "shrink"), not otherwise; nor does
-    # plain mvsusie
-    expect_null(.fmUnmappableShape("mvsusieAsh", mvPrior, c("x", "y"), list()))
-    for (scale in c("single", "shrink")) {
-        expect_equal(
-            .fmUnmappableShape(
-                "mvsusieAsh",
-                mvPrior,
-                c("x", "y"),
-                list(unmappable_scale = scale)
-            ),
-            U0
-        )
-    }
-    expect_null(.fmUnmappableShape(
-        "mvsusie",
-        mvPrior,
-        c("x", "y"),
-        list(unmappable_scale = "single")
-    ))
-    # Matrices without a weight (canonical ones added after the fit) get 0
-    expect_equal(.mashCollapseWeights(list(U = U, w = c(a = 1))), c(1, 0))
-})
-
-test_that(".fmAshThetaPrior follows the canonical setting and residual scale", {
-    U <- list(
-        a = matrix(c(1, 0.5, 0.5, 1), 2, dimnames = rep(list(c("x", "y")), 2))
-    )
-    sumstats <- list(
-        Bhat = matrix(c(0.2, 0.1, -0.3, 0.05), 2),
-        Shat = matrix(0.05, 2, 2)
-    )
-    prior <- function(canonical, args = list(), sd = c(1, 1)) {
-        .fmAshThetaPrior(
-            "mvsusieAsh",
-            list(
-                dataDrivenPriorMatrices = list(U = U),
-                canonicalPriorMatrices = canonical
-            ),
-            c("x", "y"),
-            sumstats,
-            args,
-            sd
-        )
-    }
-    expect_gt(length(prior(TRUE)), length(prior(FALSE)))
-    # In units of the residual standard deviations: the grid of the scaled
-    # statistics
-    S0 <- prior(FALSE, sd = c(2, 2))
-    expect_equal(
-        S0,
-        buildMrmashPriorMatrices(
-            Bhat = sumstats$Bhat / 2,
-            Shat = sumstats$Shat / 2,
-            dataDrivenPriorMatrices = list(U = U),
-            canonicalPriorMatrices = FALSE
-        )$S0
-    )
-    expect_equal(
-        prior(FALSE, list(relative_unmappable_prior = FALSE), c(2, 2)),
-        prior(FALSE)
     )
 })

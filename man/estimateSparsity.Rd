@@ -7,14 +7,11 @@
 estimateSparsity(weightResults)
 }
 \arguments{
-\item{weightResults}{Named list of weight vectors or matrices as returned by
-\code{\link{learnTwasWeights}}. The mr.ash element should have a
-\code{"fit"} attribute containing the model fit object (set
-\code{fitRetention = "slim"} in \code{learnTwasWeights} to obtain
-this).}
+\item{weightResults}{A \code{\link{TwasWeights}} collection from
+\code{\link{learnTwasWeights}} with a retained mr.ash fit.}
 }
 \value{
-A scalar sparsity estimate (proportion of non-zero effects).
+The estimated proportion of nonzero effects for the first mr.ash fit.
 }
 \description{
 Computes an empirical estimate of the proportion of non-zero effects
@@ -26,6 +23,8 @@ data-driven prior for the inclusion probability, \code{pi}, of the
 spike-and-slab Bayesian methods (bayesB and bayesC).
 }
 \examples{
-estimateSparsity(list(mrash_weights = structure(c(0.1, 0, 0.3),
-  fit = list(pi = c(0.6, 0.2, 0.2)))))
+entry <- TwasWeightsRow(variantIds = "chr1:100:A:G", weights = 0.1,
+    methodFits = list(pi = c(0.7, 0.3)))
+estimateSparsity(TwasWeights(studyName = "s1", context = "c1", trait = "t1",
+    method = "mrash", entry = list(entry)))
 }

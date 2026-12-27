@@ -59,9 +59,9 @@ element). Default \code{NULL}.}
 \item{region}{Optional \code{GRanges}: the window the fits cover, recorded
 on the result. Default \code{NULL}.}
 
-\item{priorEffTol}{Numeric (length 1). Effects whose prior variance
-\code{V} is at or below this tolerance are dropped as unconverged before
-the credible sets are read. Default \code{1e-9}.}
+\item{priorEffTol}{Prior variance threshold for trimming effects in
+\code{"slim"} fits (default \code{1e-9}). Trimming preserves the
+coefficients used for TWAS.}
 
 \item{csInput}{One of \code{"X"}, \code{"Xcorr"}, \code{"fsusie"}: how
 credible-set purity is computed from \code{dataX}. \code{NULL} (default)

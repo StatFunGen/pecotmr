@@ -7745,11 +7745,17 @@ mcpWeights <- function(
 #'
 #' Fits an L0-regularized linear regression, a best subset of the variants,
 #' and returns the coefficient vector of the fit minimizing the
-#' cross-validation error: on L0Learn (\code{L0Learn::L0Learn.cvfit}, the
-#' default), at the (lambda, gamma) pair minimizing it, or on abess
+#' cross-validation error: on L0Learn (the default), at the (lambda, gamma)
+#' pair minimizing it, or on abess
 #' (\code{backend = "abess"}), at the support size minimizing it. The default
 #' penalty is "L0"; on L0Learn it can be "L0L1" or "L0L2" instead (with the
 #' gamma grid tuned through \code{methodArgs}), and abess fits "L0" alone.
+#'
+#' For squared error with an intercept, pecotmr fits each training fold
+#' with \code{L0Learn::L0Learn.fit} on the full fit's lambda grids. It
+#' scores held-out predictions including that fold's intercept. This
+#' corrects the reversed sign of the intercept in \code{L0Learn.cvfit}
+#' 2.1.0. Other losses and fits without an intercept use the engine's CV.
 #'
 #' On abess a matrix \code{y}, a column per condition, is fitted across the
 #' conditions at once: a best subset of variants, each in the model for every
@@ -7854,35 +7860,99 @@ l0learnWeights <- function(
         ),
         !!!user
     )
-    fit <- exec(L0Learn::L0Learn.cvfit, !!!callArgs)
+    fit <- exec(.l0learnCv, !!!callArgs)
     best <- .l0learnBest(fit)
-    raw <- as.numeric(coef(fit, lambda = best$lambda, gamma = best$gamma))
-    # If intercept was included, it is the first row.
-    hasIntercept <- length(raw) == sum(keep) + 1L
-    coefs <- if (hasIntercept) raw[-1L] else raw
-    weights <- replace(eff.wgt, keep, coefs)
+    weights <- replace(eff.wgt, keep, best$coef)
     if (identical(retention, "none")) {
         return(weights)
     }
-    kept <- if (identical(retention, "full")) {
-        fit
-    } else {
-        c(
-            list(coef = coefs, intercept = if (hasIntercept) raw[[1L]] else 0),
-            best
-        )
-    }
+    kept <- if (identical(retention, "full")) fit else best
     `attr<-`(weights, "fit", .withFitVariantIds(kept, colnames(X)[keep]))
 }
 
-# The (gamma, lambda) pair minimizing the cross-validation error across the
-# whole path, with that error and its standard deviation.
+# L0Learn 2.1.0's squared-error CV adds the fitted intercept to the residual
+# (src/Interface.cpp). Use its public fitting and prediction methods to score
+# the same grid, with the intercept included in the prediction.
+# @noRd
+.l0learnCv <- function(x, y, nFolds, seed = 1, ...) {
+    args <- list(...)
+    if (
+        !identical(args$loss %||% "SquaredError", "SquaredError") ||
+            isFALSE(args$intercept)
+    ) {
+        return(L0Learn::L0Learn.cvfit(x, y, nFolds = nFolds, seed = seed, ...))
+    }
+    fit <- L0Learn::L0Learn.fit(x, y, ...)
+    folds <- .l0learnFolds(nrow(x), nFolds, seed)
+    grid <- list_assign(
+        args,
+        lambdaGrid = fit$lambda,
+        nGamma = length(fit$lambda),
+        maxSuppSize = ncol(x) + 1L,
+        autoLambda = NULL
+    )
+    errors <- map(folds, .l0learnMse, x = x, y = y, grid = grid)
+    mse <- exec(cbind, !!!errors)
+    gamma <- rep(seq_along(fit$lambda), lengths(fit$lambda))
+    structure(
+        list(
+            fit = fit,
+            cvMeans = .l0learnByGamma(rowMeans(mse), gamma),
+            cvSDs = .l0learnByGamma(matrixStats::rowSds(mse), gamma)
+        ),
+        class = "L0LearnCV"
+    )
+}
+
+# Match L0Learn's shuffle (sort random keys) and fold sizes. When rounding
+# the fold size up would leave the last fold empty, use balanced folds.
+# @noRd
+.l0learnFolds <- function(n, nFolds, seed) {
+    assertCount(nFolds, positive = TRUE)
+    if (nFolds < 2L || nFolds > n) {
+        abort("`nFolds` must be between 2 and the number of samples.")
+    }
+    rows <- withr::with_seed(seed, order(stats::runif(n)))
+    size <- ceiling(n / nFolds)
+    ids <- if (size * (nFolds - 1L) < n) {
+        ceiling(seq_len(n) / size)
+    } else {
+        rep_len(seq_len(nFolds), n)
+    }
+    unname(split(rows, ids))
+}
+
+# One column per candidate, in the order of the full fit's lambda grids.
+# @noRd
+.l0learnMse <- function(test, x, y, grid) {
+    fit <- exec(
+        L0Learn::L0Learn.fit,
+        x[-test, , drop = FALSE],
+        y[-test],
+        !!!grid
+    )
+    pred <- as.matrix(predict(fit, x[test, , drop = FALSE]))
+    colMeans((pred - y[test])^2)
+}
+
+# The list of column matrices L0LearnCV stores, one per gamma.
+# @noRd
+.l0learnByGamma <- function(values, gamma) {
+    byGamma <- map(unname(split(values, gamma)), as.matrix)
+    `dim<-`(byGamma, c(length(byGamma), 1L))
+}
+
+# Extract one solution by index: coef() can return several columns for a
+# repeated lambda, putting an intercept among the weights when flattened.
 # @noRd
 .l0learnBest <- function(fit) {
-    gammaIdx <- which.min(map_dbl(fit$cvMeans, .rssMinNumeric))
+    # Keep the first point on each grid when CV errors tie to rounding.
+    gammaIdx <- .rssScoreTies(-map_dbl(fit$cvMeans, .rssMinNumeric))[1L]
     cvMeans <- as.numeric(fit$cvMeans[[gammaIdx]])
-    lambdaIdx <- which.min(cvMeans)
+    lambdaIdx <- .rssScoreTies(-cvMeans)[1L]
     list(
+        coef = as.numeric(fit$fit$beta[[gammaIdx]][, lambdaIdx]),
+        intercept = fit$fit$a0[[gammaIdx]][[lambdaIdx]],
         gamma = fit$fit$gamma[[gammaIdx]],
         lambda = fit$fit$lambda[[gammaIdx]][[lambdaIdx]],
         cvMean = cvMeans[[lambdaIdx]],
@@ -11173,13 +11243,22 @@ bglrWeights <- function(
 #' rotation, `fit_model`'s `alpha` is not a genetic effect (it maps the
 #' in-sample residual back onto the genotypes), so it is left out.
 #'
-#' By default the variational Bayes (`VB`) fitting method is used, which is fast
-#' and deterministic. The user may switch to `Gibbs` or `Adaptive_Gibbs` for
+#' The default is variational Bayes (`VB`). Switch to `Gibbs` or `Adaptive_Gibbs` for
 #' full Bayesian MCMC inference. `rotate_variables` is held to `FALSE` under the
 #' assumption that any covariates have already been regressed out upstream; an
 #' intercept-only covariate matrix is supplied to `fit_model`, unless
 #' `methodArgs` gives its own `w`: a matrix with a row per sample, such as a
 #' whitened intercept for data with no intercept of their own.
+#'
+#' With the default intercept, the wrapper centers and scales each predictor
+#' and the response to unit sample SD on the training rows, as RcppDPR
+#' requires. It returns the fitted \code{beta} effects in the input units.
+#' The retained model's coefficients and intercept are also in input units.
+#' Its diagnostics describe the standardized fit. A single column of ones
+#' in \code{w} gives the same fit as the default intercept. With other
+#' covariates the wrapper passes the design and response through unchanged.
+#' A constant response with the intercept alone gives zero weights and,
+#' if requested, an intercept-only record without fitting the model.
 #'
 #' @param X A numeric matrix of predictors.
 #' @param y A numeric response vector.
@@ -11224,7 +11303,12 @@ dprWeights <- function(
     zeros <- rep(0, ncol(X))
     keep <- .dropZeroVariance(X, "dprWeights")
     user <- as.list(methodArgs)
-    w <- .dprCovariates(user$w, nrow(X))
+    w <- .dprCovariates(user[["w"]], nrow(X))
+    user$w <- NULL
+    interceptOnly <- ncol(w) == 1L && all(w == 1)
+    if (interceptOnly && isTRUE(sd(y) == 0)) {
+        return(.rrInterceptOnly(X, y, keep, fitRetention))
+    }
     callArgs <- list_modify(
         list(
             y = y,
@@ -11235,13 +11319,51 @@ dprWeights <- function(
         ),
         !!!user
     )
-    fit <- exec(RcppDPR::fit_model, !!!callArgs)
+    fit <- if (interceptOnly) {
+        .dprStandardizedFit(callArgs)
+    } else {
+        exec(RcppDPR::fit_model, !!!callArgs)
+    }
     eff.wgt <- replace(zeros, keep, as.numeric(fit$beta))
     if (identical(fitRetention, "none")) {
         return(eff.wgt)
     }
     kept <- if (retainX) fit else .withoutFields(fit, "x")
     `attr<-`(eff.wgt, "fit", .withFitVariantIds(kept, colnames(X)[keep]))
+}
+
+# RcppDPR's predictor uses both effect vectors, so the retained model's
+# intercept must account for both when returning to the input units.
+# @noRd
+.dprStandardizedFit <- function(args) {
+    X <- scale(args$x)
+    y <- scale(args$y)
+    data <- list_assign(args, x = X, y = as.numeric(y))
+    fit <- exec(RcppDPR::fit_model, !!!data)
+    ySd <- as.numeric(attr(y, "scaled:scale"))
+    multiplier <- ySd / as.numeric(attr(X, "scaled:scale"))
+    fit$beta <- fit$beta * multiplier
+    fit$alpha <- fit$alpha * multiplier
+    fit$pheno_mean <- mean(args$y) + ySd * fit$pheno_mean -
+        sum(attr(X, "scaled:center") * (fit$beta + fit$alpha))
+    # RcppDPR sums the intercept over s_step retained draws (default 1000).
+    if (!is.null(fit[["post_Ealpha"]])) {
+        fit$post_Ealpha[] <- fit$pheno_mean * (args[["s_step"]] %||% 1000L)
+    }
+    fit$x <- args$x
+    fit$y <- args$y
+    fit
+}
+
+# No slope or posterior to estimate for a constant response.
+# @noRd
+.rrInterceptOnly <- function(X, y, keep, retention) {
+    weights <- numeric(ncol(X))
+    if (identical(retention, "none")) {
+        return(weights)
+    }
+    fit <- .withFitVariantIds(list(intercept = mean(y)), colnames(X)[keep])
+    `attr<-`(weights, "fit", fit)
 }
 
 # fit_model()'s fixed-effect covariates: the caller's `w`, a matrix with a
@@ -11374,10 +11496,14 @@ dprAdaptiveGibbsWeights <- function(
 #' perfect LD give it, and dropping exact copies of a column leaves its
 #' lasso fit unchanged.
 #'
-#' Two behaviours of sparsevb 0.1.1 are left as they are. With
-#' \code{intercept = TRUE}, the \code{intercept} it returns is the ridge
-#' estimate it started from, not the fitted one; the weights do not use it.
-#' With the Gaussian slab, the log-odds of inclusion carry an extra 0.5 that
+#' A linear fit includes an unpenalized intercept by default. The wrapper
+#' centers the predictors and response on the training rows, fits the slopes
+#' and recovers the intercept from those means. A constant response gives
+#' zero weights and, if requested, an intercept-only record. With
+#' \code{SparsevbOptions(intercept = FALSE)} or a logistic fit, the wrapper
+#' passes the data to the engine as supplied.
+#'
+#' With the Gaussian slab, sparsevb 0.1.1's log-odds carry an extra 0.5 that
 #' the update it implements (Carbonetto and Stephens 2012) does not have.
 #'
 #' @param X A numeric matrix of predictors.
@@ -11417,11 +11543,24 @@ sparsevbWeights <- function(
     keep <- .dropZeroVariance(X, "sparsevbWeights")
     XKeep <- X[, keep, drop = FALSE]
     user <- as.list(methodArgs)
-    noise <- .sparsevbNoiseSd(XKeep, y, user)
-    fit <- exec(sparsevb::svb.fit, X = XKeep, Y = y, !!!user, !!!noise)
+    linear <- match.arg(user$family, c("linear", "logistic")) == "linear"
+    center <- linear && !isFALSE(user$intercept)
+    if (center && isTRUE(sd(y) == 0)) {
+        return(.rrInterceptOnly(X, y, keep, retention))
+    }
+    xFit <- if (center) scale(XKeep, scale = FALSE) else XKeep
+    yFit <- if (center) y - mean(y) else y
+    noise <- if (linear) .sparsevbNoiseSd(xFit, yFit, user) else list()
+    if (center) {
+        user$intercept <- FALSE
+    }
+    fit <- exec(sparsevb::svb.fit, X = xFit, Y = yFit, !!!user, !!!noise)
     weights <- replace(rep(0, ncol(X)), keep, fit$mu * fit$gamma)
     if (identical(retention, "none")) {
         return(weights)
+    }
+    if (center) {
+        fit$intercept <- mean(y) - sum(colMeans(XKeep) * weights[keep])
     }
     `attr<-`(weights, "fit", .withFitVariantIds(fit, colnames(XKeep)))
 }
@@ -11436,7 +11575,11 @@ sparsevbWeights <- function(
         return(list())
     }
     distinct <- X[, !duplicated(X, MARGIN = 2L), drop = FALSE]
-    list(noise_sd = selectiveInference::estimateSigma(distinct, y)$sigmahat)
+    sigma <- selectiveInference::estimateSigma(distinct, y)$sigmahat
+    if (!is.finite(sigma) || sigma <= 0) {
+        abort("sparsevbWeights: could not estimate noise SD. Supply `noise_sd`.")
+    }
+    list(noise_sd = sigma)
 }
 # Starting coefficients as a plain matrix: .mrmashInitCoefficients()
 # returns the fit it used, and only its Bhat is wanted here.

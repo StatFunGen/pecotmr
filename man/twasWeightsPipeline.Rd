@@ -117,7 +117,7 @@ the default, which either preset also names, is
 \code{c("lasso", "prsCs", "dprGibbs")}, which there run lassosum, PRS-CS
 and SDPR; the fine-mapping methods are not in it, and are requested by
 name together with a \code{fineMappingResult}. A
-multivariate method (\code{mrmash}, \code{mvsusie}, \code{mvsusieInf},
+multivariate method (\code{mrmash}, \code{mvsusie},
 \code{fsusie}) fits the groups \code{jointSpecification} makes and any
 other method each (context, trait) alone, so the two kinds can be
 requested at once.}
@@ -190,9 +190,8 @@ concatenates the ranges' genotypes into one joint fit. Ignored for a
 single-range / cis request.}
 
 \item{jointSpecification}{Optional joint-fit specification saying which
-axes the joint methods -- \code{mrmash}, \code{mvsusie},
-\code{mvsusieInf} and \code{fsusie} -- group conditions across. It
-means what it means to
+axes the joint methods \code{mrmash}, \code{mvsusie} and
+\code{fsusie} group conditions across. It has the same meaning as in
 \code{\link{fineMappingPipeline}}, so a run groups conditions exactly as
 a fine-mapping run given the same specification and selection did. When
 NULL (the default) every method is fitted one (study, context, trait) at
@@ -205,7 +204,7 @@ from \code{"study"}, \code{"context"} and \code{"trait"}, or
 listed values, each of which must exist in \code{data}. A list-form
 spec always goes inside the outer list, even on its own. Other methods
 run per (study, context, trait) as usual. \code{mrmash} is fitted on
-each group; \code{mvsusie}, \code{mvsusieInf} and \code{fsusie} are
+each group; \code{mvsusie} and \code{fsusie} are
 read off \code{fineMappingResult}'s fit over exactly the group's
 conditions, each
 condition's own column of it, and a group the result holds no such fit
@@ -218,15 +217,14 @@ on its own samples only: the study axis alone makes one group per
 (context, trait) two or more of them carry, and a composed spec
 including \code{"study"} one group per value of the axes it leaves out
 (each trait for \code{c("study", "context")}). On those groups it reads
-the mvSuSiE methods off the fine-mapping fits (no genotype is read) and
-fits
+mvSuSiE weights from the fine-mapping fits and fits
 \code{mrmash}, each condition on its own samples (mr.mash's
 \code{missing_y_method = "approximate"}); the penalized methods fit
 them as described below. The summary-statistics studies are fitted as
 well. On summary statistics a group along a coupled axis also fits the
 penalized methods under the penalty on the difference between their
 effects (see \code{coupling}), each condition against its study's LD
-reference, and \code{mrmash} and the mvSuSiE methods
+reference, and \code{mrmash} and \code{mvsusie}
 take each study's own reference too (see \code{\link{mrmashRssWeights}}
 and \code{\link{mvsusieRssWeights}}).
 On individual-level data, \code{bayesC} and \code{bayesN} on
@@ -276,12 +274,16 @@ statistics do. Within a study the groups keep every sample some
 condition observes unless \code{completeSamples = TRUE}.}
 
 \item{fineMappingResult}{Optional \code{QtlFineMappingResult}. When supplied,
-its SuSiE / SuSiE-inf / SuSiE-ash trimmed fits for the matching (study,
+its SuSiE / SuSiE-inf trimmed fits for the matching (study,
 context, trait) tuples are injected into \code{learnTwasWeights} via
 \code{fittedModels} so SuSiE-family weight methods reuse the prior fit
 instead of refitting. Its fits and cross-validation are reused whole,
 so a row narrowed since its fit warns (condition class
-\code{pecotmrFitCoverage}). Each lookup reads the fits of the group it
+\code{pecotmrFitCoverage}). When reusing individual-level weights or
+fold predictions alongside a new genotype block, TWAS checks that the
+recorded scale matches this run's \code{scaleResiduals}. Use the same
+\code{\link{ResidualizationParam}} in both pipelines.
+Each lookup reads the fits of the group it
 means: a method fitted per tuple reads the tuple's own fit, a joint
 method its group's (see \code{jointSpecification}), never a fit of the
 tuple in another joint group. On a \code{MultiStudyQtlDataset} whose
@@ -294,9 +296,8 @@ with its row's cross-validation, in rows that keep the fit's
 
 \item{twasWeights}{Optional \code{\link{TwasWeights}} resume cache. For each
 requested \code{(study, context, trait, method)} entry already present in
-this collection, the cached entry is copied through and the
-corresponding weight fit is skipped. Only the un-cached methods are fit;
-the cached and fresh entries are combined in the returned collection.
+this collection, the cached entry is reused if its genotype scale
+matches the current run. Other entries are refitted.
 Per-entry matching mirrors the \code{fineMappingResult} cache in
 \code{\link{fineMappingPipeline}}. A joint method (\code{mvsusie},
 \code{mr.mash}) fits a group of conditions together, so its group is
@@ -399,7 +400,7 @@ components fitted per context when \code{usePCA = TRUE} (default
   posterior summaries, without any copy of \code{X} unless \code{retainX}
   asks for it. Every other method keeps its fit whole or not at all, except
   the fine-mapping methods (\code{susie}, \code{susieInf},
-  \code{susieAsh}, \code{mvsusie}, \code{mvsusieInf}, \code{fsusie}),
+  \code{mvsusie}, \code{fsusie}),
   whose rows keep none:
   their weights come from the \code{fineMappingResult}'s fit, which is where
   \code{ctwasPipeline()} reads it. Requesting \code{"full"} for a run where
@@ -568,7 +569,7 @@ Accepts:
 \details{
 Method-restriction rules (enforced):
 \itemize{
-  \item \code{mr.mash}, \code{mvsusie}, \code{mvsusieInf} and
+  \item \code{mr.mash}, \code{mvsusie} and
         \code{fsusie} are grouped across conditions as
         \code{\link{fineMappingPipeline}} groups them, by
         \code{jointSpecification}, which they need: without one the run
@@ -601,7 +602,7 @@ LD reference its weights were learned against: none for individual-level
 fits, the reference of the input row(s) for RSS-derived fits.
 
 Optionally a \code{QtlFineMappingResult} may be supplied as a source of
-pre-fit SuSiE / SuSiE-inf / SuSiE-ash objects; their stored fits are passed
+pre-fit SuSiE / SuSiE-inf objects; their stored fits are passed
 through to \code{learnTwasWeights} / the RSS sub-pipelines via the
 \code{fittedModels} slot, avoiding a re-fit.
 

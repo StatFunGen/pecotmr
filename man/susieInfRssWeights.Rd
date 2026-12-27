@@ -48,6 +48,7 @@ stat <- list(
   z = vapply(ss, function(s) s[1] / s[2], numeric(1)),
   n = rep(nrow(X), ncol(X)))
 LD <- cor(X)
-fit <- susieR::susie_rss(z = stat$z, R = LD, n = nrow(X), L = 5)
+fit <- susieR::susie_rss(z = stat$z, R = LD, n = nrow(X), L = 5,
+    unmappable_effects = "inf")
 susieInfRssWeights(stat, susieInfRssFit = fit)
 }

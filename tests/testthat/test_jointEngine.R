@@ -3509,19 +3509,15 @@ test_that("a fine-mapping CV handoff finds methods whose key differs", {
     # not the twas token (susieInf); the handoff matches on the key.
     cv <- list(
         samplePartition = "SP",
-        prediction = set_names(
-            list("INF", "ASH"),
-            c("susie_inf_predicted", "susie_ash_predicted")
-        ),
-        performance = set_names(
-            list("INF_PERF", "ASH_PERF"),
-            c("susie_inf_performance", "susie_ash_performance")
+        prediction = list(susie_predicted = "PRED", susie_inf_predicted = "INF"),
+        performance = list(
+            susie_performance = "PERF",
+            susie_inf_performance = "INF_PERF"
         )
     )
     inf <- pecotmr:::.twasFmHandoffCv(cv, "susieInf")
     expect_equal(inf$predictions, "INF")
     expect_equal(inf$metrics, "INF_PERF")
-    expect_equal(pecotmr:::.twasFmHandoffCv(cv, "susieAsh")$metrics, "ASH_PERF")
 })
 
 # A joint mvSuSiE fine-mapping row for context `ctx`, carrying that context's
@@ -4817,13 +4813,6 @@ test_that("joint mvsusie fits per-SD effects on residualizer-scaled data", {
     out <- pecotmr:::.jointMvMethodArgs(list(methodArgs = seeded), "mvsusie")
     expect_false(out$mvsusie$standardize)
     expect_equal(out$mvsusie$L, 10L)
-    # Each mvSuSiE method's arguments are its own.
-    inf <- pecotmr:::.jointMvMethodArgs(
-        list(methodArgs = list(mvsusie = list(), mvsusieInf = list(L = 5L))),
-        "mvsusieInf"
-    )
-    expect_false(inf$mvsusieInf$standardize)
-    expect_identical(inf$mvsusie, list())
     # The user's own choice wins, and unscaled residuals keep mvsusieR's.
     own <- list(mvsusie = list(standardize = TRUE))
     expect_identical(
@@ -5346,6 +5335,44 @@ test_that("a study without the trait or the samples joins no group", {
         list(Y = matrix(1, 1L, 1L, dimnames = list("a", NULL))),
         list(X = matrix(1, 2L, 1L, dimnames = list(c("b", "c"), "v")))
     ))
+})
+
+test_that("transfers across studies preserve the requested genotype units", {
+    ids <- c("chr1:100:A:G", "chr1:200:A:G")
+    X <- cbind(rep(c(-1, 0, 1), 2L), rep(c(1, -1, 0), 2L))
+    dimnames(X) <- list(paste0("s", seq_len(6L)), ids)
+    group <- new(
+        "IndividualJointGroup",
+        conditions = data.frame(
+            study = c("a", "b"),
+            context = "c",
+            trait = "t"
+        ),
+        X = X,
+        Y = cbind(c(1:3, rep(NA, 3)), c(rep(NA, 3), 1:3)),
+        af = matrix(c(0.1, 0.5, 0.5, 0.1), 2L, dimnames = list(ids, NULL))
+    )
+    transfer <- function(standardized, scale) {
+        e <- TwasWeightsRow(
+            variantIds = ids,
+            weights = c(1, 2),
+            weightStandardized = standardized
+        )
+        ext <- pecotmr:::.twasStackExternalPart(
+            "ridge",
+            1L,
+            2L,
+            list(ridge = list(e, NULL)),
+            group,
+            scale
+        )
+        as.numeric(ext$weights)
+    }
+    # The genotype SDs at frequencies 0.1 and 0.5 have ratio 3/5.
+    expect_equal(transfer(TRUE, "perSd"), c(1, 2))
+    expect_equal(transfer(TRUE, "perAllele"), c(5 / 3, 6 / 5))
+    expect_equal(transfer(FALSE, "perAllele"), c(1, 2))
+    expect_equal(transfer(FALSE, "perSd"), c(3 / 5, 10 / 3))
 })
 
 test_that("the ensemble across studies leaves out what it cannot stack", {

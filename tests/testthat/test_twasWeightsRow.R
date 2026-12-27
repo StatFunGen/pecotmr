@@ -203,13 +203,3 @@ test_that("a kept fit takes the variant ids only when it names none", {
         c(0.1, 0.2)
     )
 })
-
-test_that("updateObject() drops a row's saved fitVariants slot", {
-    row <- TwasWeightsRow(.twr_ids, c(0.1, 0.2))
-    saved <- `attr<-`(row, "fitVariants", .twr_ids)
-    up <- updateObject(saved)
-    expect_null(attr(up, "fitVariants", exact = TRUE))
-    expect_identical(up, row)
-    expect_identical(updateObject(row), row)
-    expect_message(updateObject(row, verbose = TRUE), "TwasWeightsRow")
-})

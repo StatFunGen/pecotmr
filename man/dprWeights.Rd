@@ -80,13 +80,22 @@ rotation, `fit_model`'s `alpha` is not a genetic effect (it maps the
 in-sample residual back onto the genotypes), so it is left out.
 }
 \details{
-By default the variational Bayes (`VB`) fitting method is used, which is fast
-and deterministic. The user may switch to `Gibbs` or `Adaptive_Gibbs` for
+The default is variational Bayes (`VB`). Switch to `Gibbs` or `Adaptive_Gibbs` for
 full Bayesian MCMC inference. `rotate_variables` is held to `FALSE` under the
 assumption that any covariates have already been regressed out upstream; an
 intercept-only covariate matrix is supplied to `fit_model`, unless
 `methodArgs` gives its own `w`: a matrix with a row per sample, such as a
 whitened intercept for data with no intercept of their own.
+
+With the default intercept, the wrapper centers and scales each predictor
+and the response to unit sample SD on the training rows, as RcppDPR
+requires. It returns the fitted \code{beta} effects in the input units.
+The retained model's coefficients and intercept are also in input units.
+Its diagnostics describe the standardized fit. A single column of ones
+in \code{w} gives the same fit as the default intercept. With other
+covariates the wrapper passes the design and response through unchanged.
+A constant response with the intercept alone gives zero weights and,
+if requested, an intercept-only record without fitting the model.
 }
 \examples{
 data(eqtlRegionExample)

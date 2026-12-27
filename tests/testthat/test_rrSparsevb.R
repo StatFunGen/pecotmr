@@ -17,8 +17,9 @@ test_that("sparsevbWeights is svb.fit's posterior mean, gamma * mu", {
     # With no identical columns, the noise SD estimated on the distinct
     # columns is the engine's own, drawn at the same point of the stream.
     set.seed(1)
-    fit <- sparsevb::svb.fit(d$X, d$y)
+    fit <- sparsevb::svb.fit(scale(d$X, scale = FALSE), d$y - mean(d$y))
     expect_equal(as.numeric(slim), fit$mu * fit$gamma)
+    fit$intercept <- mean(d$y) - sum(colMeans(d$X) * slim)
     kept <- attr(slim, "fit")
     expect_equal(kept[c("mu", "sigma", "gamma", "intercept")], fit)
     expect_equal(kept$variantIds, colnames(d$X))
@@ -27,6 +28,31 @@ test_that("sparsevbWeights is svb.fit's posterior mean, gamma * mu", {
     full <- sparsevbWeights(d$X, d$y, fitRetention = "full")
     expect_identical(attr(full, "fit"), kept)
     expect_null(attr(sparsevbWeights(d$X, d$y), "fit"))
+    set.seed(1)
+    shifted <- sparsevbWeights(
+        d$X + 2,
+        d$y + 10,
+        methodArgs = SparsevbOptions(family = "lin", intercept = TRUE)
+    )
+    expect_equal(shifted, as.numeric(slim), tolerance = 1e-6)
+    expect_equal(sparsevbWeights(d$X, rep(10, nrow(d$X))), numeric(ncol(d$X)))
+    w <- sparsevbWeights(d$X, rep(10, nrow(d$X)), fitRetention = "slim")
+    expect_equal(as.numeric(w), numeric(ncol(d$X)))
+    expect_equal(attr(w, "fit"), list(intercept = 10, variantIds = colnames(d$X)))
+})
+
+test_that("sparsevbWeights preserves an explicit no-intercept or logistic fit", {
+    skip_if_not_installed("sparsevb")
+    d <- .sv_data()
+    for (family in c("linear", "logistic")) {
+        y <- if (family == "linear") d$y else as.numeric(d$y > 0)
+        opts <- SparsevbOptions(family = family, intercept = FALSE)
+        set.seed(12)
+        w <- sparsevbWeights(d$X, y, methodArgs = opts)
+        set.seed(12)
+        fit <- sparsevb::svb.fit(d$X, y, family = family, intercept = FALSE)
+        expect_equal(w, fit$mu * fit$gamma)
+    }
 })
 
 test_that("sparsevbWeights estimates the noise SD on the distinct columns", {
@@ -39,8 +65,11 @@ test_that("sparsevbWeights estimates the noise SD on the distinct columns", {
     set.seed(1)
     w <- sparsevbWeights(X, d$y)
     set.seed(1)
-    noise <- selectiveInference::estimateSigma(d$X, d$y)$sigmahat
-    fit <- sparsevb::svb.fit(X, d$y, noise_sd = noise)
+    Xc <- scale(X, scale = FALSE)
+    yc <- d$y - mean(d$y)
+    distinct <- Xc[, seq_len(ncol(d$X))]
+    noise <- selectiveInference::estimateSigma(distinct, yc)$sigmahat
+    fit <- sparsevb::svb.fit(Xc, yc, noise_sd = noise)
     expect_equal(as.numeric(w), fit$mu * fit$gamma)
     # A noise SD the caller gives is used as it is.
     set.seed(1)
@@ -50,8 +79,18 @@ test_that("sparsevbWeights estimates the noise SD on the distinct columns", {
         methodArgs = SparsevbOptions(noise_sd = 0.8)
     )
     set.seed(1)
-    fit <- sparsevb::svb.fit(X, d$y, noise_sd = 0.8)
+    fit <- sparsevb::svb.fit(Xc, yc, noise_sd = 0.8)
     expect_equal(as.numeric(given), fit$mu * fit$gamma)
+})
+
+test_that("sparsevbWeights refuses an invalid noise estimate", {
+    skip_if_not_installed("sparsevb")
+    d <- .sv_data()
+    local_mocked_bindings(
+        estimateSigma = function(x, y) list(sigmahat = NaN),
+        .package = "selectiveInference"
+    )
+    expect_error(sparsevbWeights(d$X, d$y), "noise_sd")
 })
 
 test_that("sparsevbWeights warns, zero-pads X's zero-variance columns", {

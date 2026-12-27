@@ -646,6 +646,30 @@ test_that("dprVbWeights returns length-p weights and retains the fit", {
     expect_false(is.null(attr(w, "fit")))
 })
 
+test_that("DPR standardizes the training data and restores prediction units", {
+    skip_if_not_installed("RcppDPR")
+    f <- .rrwXy()
+    X <- sweep(f$X, 2L, seq_len(f$p), "*") + 2
+    y <- 10 + 3 * f$y
+    set.seed(42)
+    w <- dprWeights(X, y, fitRetention = "full", retainX = TRUE)
+    fit <- attr(w, "fit")
+    set.seed(42)
+    ref <- RcppDPR::fit_model(as.numeric(scale(y)), matrix(1, f$n), scale(X))
+    want <- as.numeric(ref$beta) * sd(y) / apply(X, 2L, sd)
+    expect_equal(as.numeric(w), unname(want))
+    expect_equal(fit$x, X)
+    expect_equal(fit$y, y)
+    expect_equal(
+        as.numeric(predict(fit, X)),
+        mean(y) + sd(y) * as.numeric(predict(ref, scale(X)))
+    )
+    set.seed(42)
+    ones <- DprOptions(w = matrix(1, f$n, 1L))
+    expect_equal(dprWeights(X, y, methodArgs = ones), as.numeric(w))
+    expect_equal(dprWeights(X, rep(10, f$n)), numeric(f$p))
+})
+
 test_that("dprGibbsWeights returns length-p weights", {
     skip_if_not_installed("RcppDPR")
     f <- .rrwXy()
@@ -653,12 +677,15 @@ test_that("dprGibbsWeights returns length-p weights", {
     invisible(capture.output(
         w <- dprGibbsWeights(
             f$X,
-            f$y,
+            f$y + 10,
             sStep = 200,
-            methodArgs = DprOptions(show_progress = FALSE)
+            fitRetention = "slim",
+            methodArgs = DprOptions(w_step = 100, show_progress = FALSE)
         )
     ))
     expect_length(w, f$p)
+    fit <- attr(w, "fit")
+    expect_equal(fit$post_Ealpha[[1L]] / 200, fit$pheno_mean)
 })
 
 test_that("dprAdaptiveGibbsWeights returns length-p weights", {
@@ -689,6 +716,7 @@ test_that("dprWeights fits the caller's covariates in place of the intercept", {
     ))
     expect_length(fit, f$p)
     expect_equal(nrow(attr(fit, "fit")$w), nrow(f$X))
+    expect_equal(attr(fit, "fit")$y, f$y)
     expect_error(
         dprWeights(
             f$X,
@@ -3714,6 +3742,81 @@ test_that("each study picks its own (s, c, lambda) from summary statistics", {
     )
     expect_null(attr(l0, "fit"))
     expect_equal(dim(l0), c(length(ids), 2L))
+})
+
+test_that("a shared panel keeps studies separate and masks missing SNPs", {
+    d <- .rrwPanelStat()
+    z <- cbind(d$stat$z, d$stat$z)
+    z[1, ] <- NA_real_
+    stat <- list(
+        z = z, variantNames = d$stat$variantNames,
+        n = c(80, 150), sampleGroups = c("A", "B")
+    )
+    ld <- .rssConditionLd(stat, d$panel, "test")
+    expect_identical(ld$group, 1:2)
+    expect_equal(ld$n, stat$n)
+    expect_equal(.rssLackedVariants(ld), is.na(z))
+})
+
+test_that("LD matrices and factors agree after mixing panels", {
+    d <- .rrwPanelStat()
+    ids <- d$stat$variantNames
+    z <- as.matrix(d$stat$z)
+    z[1, ] <- NA_real_
+    parts <- split(seq_len(ncol(d$panel)), rep_len(c("a", "b"), ncol(d$panel)))
+    halves <- lapply(parts, function(i) d$panel[, i])
+    mix <- GenotypeMixture(halves, mixtureWeights = c(0.5, 0.5))
+    panels <- function(ref, factor, Z = z) {
+        .rssGroupPanels(1L, 1L, list(ref), Z, ids, "test", useFactor = factor)
+    }
+    expect_null(panels(d$panel, TRUE))
+    R <- panels(mix, FALSE)
+    X <- panels(mix, TRUE)
+    omega <- c(0.3, 0.7)
+    expected <- omega[1] * R[[1]] + omega[2] * R[[2]]
+    expect_true(all(expected[1, ] == 0))
+    factor <- .rssMixedPanels(X, omega, TRUE)
+    expect_equal(crossprod(factor) / (nrow(factor) - 1), expected)
+    expect_equal(.rssPurityLd(list(panels = list(R = R)), omega)$R, expected)
+    expect_identical(.rssMixedPanels(expected, omega, FALSE), expected)
+    expect_true(all(panels(mix, TRUE, z * NA_real_)[[1]] == 0))
+})
+
+test_that("mr.mash uses the original effect scale when covY is supplied", {
+    skip_if_not_installed("mr.mashr")
+    z <- matrix(1:6, 3, 2)
+    stat <- list(z = z, Bhat = z * 0.1, Shat = z * 0 + 0.1)
+    prior <- list(residualCorrelation = matrix(c(1, 0.4, 0.4, 1), 2))
+    std <- .mrmashRssResidual(stat, list(group = 1:2), prior, NULL, NULL)
+    expect_false(std$originalScale)
+    expect_equal(std$covY, diag(2))
+    raw <- .mrmashRssResidual(stat, NULL, prior, diag(2), diag(c(4, 9)))
+    expect_equal(.mrmashRssEffects(stat, z, raw$originalScale), stat[c("Bhat", "Shat")])
+    if (!.mrmashFitsStudies()) {
+        stat$h2 <- c(0.25, 0.3)
+        expect_error(.mrmashRssResidual(stat, NULL, prior, NULL, NULL), "needs a newer")
+    }
+})
+
+test_that("group SCAD requires a multivariate backend and varying traits", {
+    d <- .rrwXy()
+    Y <- cbind(d$y, 0)
+    expect_error(.scadGroupedWeights(d$X, Y, backend = "ncvreg"), "grpreg")
+    expect_error(.groupedScales(Y), "condition\\(s\\) 2 do not")
+})
+
+test_that("mr.mash keeps wrapper-derived parameters fixed", {
+    skip_if_not_installed("mr.mashr")
+    d <- .rrwXy()
+    expect_error(
+        .mrmashFit(
+            list(diag(2)), matrix(0, d$p, 2), list(V = diag(2)),
+            d$X, cbind(d$y, -d$y), TRUE, "full", list(nthreads = 2L)
+        ),
+        "nthreads is derived"
+    )
+    expect_equal(.mrmashFitDefaults(list(acceleration = "daarem"))$w0_threshold, 0)
+    expect_equal(.mrmashGridSd(list(relative_S0 = TRUE), diag(c(4, 9))), c(2, 3))
 })
 
 test_that(".rssSampleGroups splits a reference's conditions by sample group", {

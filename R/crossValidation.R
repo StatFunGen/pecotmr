@@ -1020,20 +1020,3 @@ CrossValidationParam <- function(
     }
     `rownames<-`(m, ids)
 }
-
-# A collection saved while each row held its own CV partition and named
-# predictions, with each partition kept once, as collections now store them.
-# A collection whose rows already key into its partitions is left as is.
-# @noRd
-.cvSharePartitions <- function(object) {
-    cols <- .tupleColumnNames(object)
-    if (!is_in("cvResult", cols) || is_in("cvPartition", cols)) {
-        return(object)
-    }
-    md <- mcols(object, use.names = FALSE)
-    cv <- .cvStoredColumn(as.list(md$cvResult))
-    md$cvResult <- cv$cvResult
-    md$cvPartition <- cv$keys
-    methods::slot(object, "cvPartition", check = FALSE) <- cv$entries
-    S4Vectors::`mcols<-`(object, value = md)
-}

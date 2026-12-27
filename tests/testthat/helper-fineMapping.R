@@ -334,37 +334,6 @@ delayedAssign(
     )
 }
 
-# Skip unless mvsusieR fits unmappable effects, which the mvsusieInf method
-# runs.
-.fm_skipIfNoMvsusieInf <- function() {
-    skip_if_not_installed("mvsusieR")
-    skip_if_not(
-        is_in("unmappable_effects", names(formals(mvsusieR::mvsusie))),
-        "mvsusieR predates unmappable effects"
-    )
-}
-
-# Skip unless mvsusieR fits unmappable effects by adaptive shrinkage, with
-# mr.mashr, which the mvsusieAsh method runs.
-.fm_skipIfNoMvsusieAsh <- function() {
-    skip_if_not_installed("mvsusieR")
-    skip_if_not_installed("mr.mashr")
-    skip_if_not(
-        is_in("unmappable_prior", names(formals(mvsusieR::mvsusie))),
-        "mvsusieR predates unmappable effects by adaptive shrinkage"
-    )
-}
-
-# Skip unless mvsusieR learns the size of the unmappable effects over the
-# conditions (unmappable_scale).
-.fm_skipIfNoUnmappableScale <- function() {
-    skip_if_not_installed("mvsusieR")
-    skip_if_not(
-        is_in("unmappable_scale", names(formals(mvsusieR::mvsusie))),
-        "mvsusieR predates pooled unmappable scales"
-    )
-}
-
 # Skip unless mvsusieR integrates the residual variances out of the single
 # effects (estimate_residual_method = "NIG").
 .fm_skipIfNoMvsusieNig <- function() {
@@ -372,5 +341,13 @@ delayedAssign(
     skip_if_not(
         is_in("estimate_residual_method", names(formals(mvsusieR::mvsusie))),
         "mvsusieR predates the NIG prior"
+    )
+}
+
+.fm_testChain <- function(X, y) {
+    inf <- .fmFitSusieIndiv(X, y, "susieInf")
+    list(
+        susie = .fmFitSusieIndiv(X, y, "susie", chainFromInf = inf),
+        susieInf = inf
     )
 }
