@@ -100,6 +100,16 @@ test_that("each pair is fit once and matches explicit nested CV", {
     partial <- run(y, drop = TRUE)
     expect_identical(unname(is.na(partial)), sp$Fold == 2)
     expect_identical(partial[held], pred[held])
+
+    held <- sp$Fold == 4
+    shifted <- replace(y, held, y[held] + 100)
+    folds <- list(factor(LETTERS[sp$Fold]), factor(sp$Fold, levels = 5:1))
+    for (labels in folds) {
+        sp$Fold <- labels
+        ref <- run(y)
+        expect_equal(ref, pred)
+        expect_equal(run(shifted)[held], ref[held])
+    }
 })
 
 test_that("a failed final screen preserves independent outer predictions", {
@@ -288,6 +298,47 @@ test_that("Y as a vector is converted to a matrix with a message", {
     )
 })
 
+test_that("full fits and ordinary CV align matrix and vector outcomes to X", {
+    d <- mkXY()
+    X <- d$X
+    y <- d$Y[, 1]
+    sp <- data.frame(Sample = names(y), Fold = rep(1:3, 10))
+    local_mocked_bindings(ridgeWeights = function(X, y, ...) colMeans(X * y))
+    full <- function(Y) {
+        fit <- learnTwasWeights(X, Y, "ridge", "s", "c", "g", verbose = 0)
+        weights(fit, "s", "c", "g", "ridge")
+    }
+    run <- function(Y) {
+        res <- twasWeightsCv(
+            X, Y, samplePartitions = sp, weightMethods = "ridge", verbose = 0
+        )
+        res$prediction$ridge_predicted[, 1]
+    }
+    w <- full(y)
+    pred <- run(y)
+    for (Y in list(rev(y), d$Y[30:1, , drop = FALSE], unname(y))) {
+        expect_equal(full(Y), w)
+        expect_equal(run(Y), pred)
+    }
+    held <- sp$Fold == 1
+    y[held] <- y[held] + 100
+    expect_equal(run(rev(y))[held], pred[held])
+})
+
+test_that("ambiguous or mismatched sample names are rejected", {
+    d <- mkXY()
+    y <- d$Y[, 1]
+    for (id in c("s2", "", NA_character_)) {
+        names(y)[1] <- id
+        expect_error(twasWeightsCv(d$X, y, fold = 3), "rownames")
+    }
+    names(y)[1] <- "other"
+    expect_error(learnTwasWeights(d$X, y, "ridge"), "same sample IDs")
+    expect_error(twasWeightsCv(d$X, y, fold = 3), "same sample IDs")
+    rownames(d$X)[1] <- "s2"
+    expect_error(twasWeightsCv(d$X, d$Y, fold = 3), "unique rownames")
+})
+
 test_that("output keys use the canonical <method>_predicted / _performance", {
     d <- mkXY()
     r <- suppressMessages(cv(d$X, d$Y, fold = 3, fitFold = mockFitFold))
@@ -351,6 +402,26 @@ test_that("a samplePartition with unknown samples errors", {
         cv(d$X, d$Y, samplePartitions = sp, fitFold = mockFitFold),
         "do not match"
     )
+})
+
+test_that("ordinary CV permits omitted samples but requires one fold per entry", {
+    d <- mkXY()
+    sp <- data.frame(Sample = rownames(d$X), Fold = rep(1:3, 10))
+    run <- function(partition) {
+        cv(
+            d$X, d$Y, samplePartitions = partition, fitFold = mockFitFold,
+            verbose = 0
+        )
+    }
+    pred <- run(sp[-1, ])$prediction$mock_predicted
+    expect_identical(which(is.na(pred)), 1L)
+    dup <- sp[1, ]
+    expect_error(run(rbind(sp, dup)), "more than one fold")
+    dup$Fold <- 2L
+    expect_error(run(rbind(sp, dup)), "more than one fold")
+    expect_error(run(sp["Sample"]), "columns")
+    sp$Fold[1] <- NA_integer_
+    expect_error(run(sp), "non-empty Fold")
 })
 
 test_that("maxNumVariants subsamples variants with a message", {

@@ -40,7 +40,7 @@ test_that("glmnetWeights handles zero-variance columns", {
     expect_equal(result[3, 1], 0)
 })
 
-test_that("glmnetWeights errors when all columns are constant", {
+test_that("glmnetWeights fits only the intercept when all columns are constant", {
     skip_if_not_installed("glmnet")
     set.seed(42)
     n <- 50
@@ -49,12 +49,14 @@ test_that("glmnetWeights errors when all columns are constant", {
     y <- rnorm(n)
 
     expect_warning(
-        expect_error(
-            glmnetWeights(X, y, alpha = 1),
-            "matrix with 2 or more columns"
-        ),
+        w <- glmnetWeights(X, y, alpha = 1, fitRetention = "slim"),
         "dropping 5 zero-variance"
     )
+    expect_equal(as.numeric(w), numeric(p))
+    expect_equal(attr(w, "fit")$intercept, mean(y))
+    noIntercept <- GlmnetOptions(intercept = FALSE)
+    expect_error(pecotmr:::.rrNoSignal(y, FALSE, noIntercept), "No varying variants")
+    expect_false(pecotmr:::.rrNoSignal(rep(4, n), TRUE, noIntercept))
 })
 
 test_that("glmnetWeights handles NA-producing columns gracefully", {

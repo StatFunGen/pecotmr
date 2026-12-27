@@ -1232,11 +1232,13 @@ setMethod(
         cond <- .jgConditions(group)
         stdz <- cfg$standardized %||% FALSE
         groupArgs <- .jointTwasGroupPriors(args, token, cond, colnames(Yc))
-        ma <- .jointTwasGroupMethodArgs(groupArgs, token, Xc, Yc, cond, cfg)
+        ma <- .jointTwasGroupMethodArgs(groupArgs, token, Xc, cond, cfg)
         wm <- set_names(list(ma), .twasMethodKey(token))
+        # A reused fit can store the conditions in a different order.
+        columns <- args$fmColumns[[token]]
         full <- .jointTwasFitFull(
             Xc,
-            Yc,
+            if (is.null(columns)) Yc else Yc[, order(columns), drop = FALSE],
             cond,
             wm,
             args$fittedModels %||% list(),
@@ -1246,13 +1248,14 @@ setMethod(
             token
         )
         cvRes <- .jointTwasCv(Xc, Yc, wm, ma, full$W, groupArgs, cfg, token)
+        cfg$trainingKey <- args$trainingKey[[token]]
         # One per-condition entry: that condition's weight column + the shared
         # fit + its CV slice. fitFullData = FALSE -> CV-only entry. A
         # fine-mapping fit's columns are its own conditions', each found by
         # its row (args$fmColumns).
         map2(
             seq_len(nCond),
-            args$fmColumns[[token]] %||% seq_len(nCond),
+            columns %||% seq_len(nCond),
             .jointTwasEntry,
             full = full,
             cvRes = cvRes,
@@ -1269,18 +1272,8 @@ setMethod(
 # (.jointTwasMultitrait()), the coupling penalty (.jointTwasCoupled()) or a
 # group penalty across the conditions (.jointTwasGrouped()).
 # @noRd
-.jointTwasGroupMethodArgs <- function(args, token, Xc, Yc, cond, cfg) {
-    resolved <- .jointTwasMethodArgs(
-        args,
-        .twasMethodKey(token),
-        token,
-        args$fittedModels %||% list(),
-        Xc,
-        Yc,
-        cond,
-        cfg,
-        cfg$standardized %||% FALSE
-    )
+.jointTwasGroupMethodArgs <- function(args, token, Xc, cond, cfg) {
+    resolved <- .jointTwasMethodArgs(args, token, Xc, cond, cfg)
     switch(
         .jointTwasGroupMode(token, cond, cfg, "individual") %||% "own",
         multitrait = .jointTwasMultitrait(resolved, token, cond),
@@ -1332,17 +1325,8 @@ setMethod(
 # the explicit-jointSpec methodArgs; inject an FM-derived fit; compute a
 # spike-and-slab pi for bayes_c / bayes_b when estimatePi is on.
 # @noRd
-.jointTwasMethodArgs <- function(
-    args,
-    methodKey,
-    token,
-    fittedModels,
-    Xc,
-    Yc,
-    cond,
-    cfg,
-    stdz
-) {
+.jointTwasMethodArgs <- function(args, token, Xc, cond, cfg) {
+    methodKey <- .twasMethodKey(token)
     # A method's arguments sit under its .twasMethodMap list key
     # (bayes_r_weights), which differs from its engine key (bayesR_weights)
     # for every multi-word token, so both are looked up.
@@ -1355,7 +1339,7 @@ setMethod(
         .jointTwasInjectFit(
             supplied %||% list(),
             token,
-            fittedModels,
+            args$fittedModels,
             args$fittedIds[[token]],
             colnames(Xc),
             cond
@@ -1364,10 +1348,14 @@ setMethod(
         args$h2,
         "individual"
     )
-    if (!isTRUE(cfg$estimatePi) || !is_in(token, c("bayesC", "bayesB"))) {
-        return(withFit)
+    if (isTRUE(cfg$estimatePi) && is_in(token, c("bayesC", "bayesB")) &&
+        is.null(withFit$pi)) {
+        if (isTRUE(cfg$crossValidationParam$nested)) {
+            abort("Supply a fixed pi or set estimatePi = FALSE for nested CV.")
+        }
+        attr(withFit, "estimatePi") <- TRUE
     }
-    .jointTwasSpikeSlabPi(withFit, token, Xc, Yc, cond, cfg, stdz)
+    withFit
 }
 
 # ---- which methods fit a joint group, and how ------------------------------
@@ -1815,31 +1803,6 @@ setMethod(
     ))
 }
 
-# Spike-and-slab pi from an internal mr.ash fit (self-contained per method).
-# @noRd
-.jointTwasSpikeSlabPi <- function(ma, token, Xc, Yc, cond, cfg, stdz) {
-    # A pi the caller set wins, and then no mr.ash fit is needed.
-    if (!is.null(ma$pi)) {
-        return(ma)
-    }
-    if (isTRUE(cfg$crossValidationParam$nested)) {
-        abort("Supply a fixed pi or set estimatePi = FALSE for nested CV.")
-    }
-    mrA <- learnTwasWeights(
-        Xc,
-        Yc,
-        weightMethods = list(mrash_weights = list()),
-        studyName = as.character(cond$study[1L]),
-        context = as.character(cond$context[1L]),
-        trait = as.character(cond$trait[1L]),
-        fitRetention = "slim",
-        weightStandardized = stdz,
-        verbose = 0,
-        seed = cfg$seed
-    )
-    list_assign(ma, pi = as.numeric(estimateSparsity(mrA)))
-}
-
 # The retention level a joint fit runs at. The engine keeps its fit -- the
 # joint layers downstream read it -- so "none" from the pipeline means "keep
 # the least we can", not "keep nothing". A fine-mapping token's fit is the
@@ -2101,7 +2064,9 @@ setMethod(
         return(NULL)
     }
     cvR <- if (!is.null(cvRes)) {
-        .sliceTwasCvResultToCondition(cvRes, r)
+        out <- .sliceTwasCvResultToCondition(cvRes, r)
+        out$trainingKey <- cfg$trainingKey
+        out
     } else {
         NULL
     }
@@ -4420,6 +4385,28 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     cfg <- .jpConfig(pipeline)
     if (is(pipeline, "TwasJointPipeline") &&
         .cvEnabled(cfg$crossValidationParam)) {
+        # A matching fold assignment alone says nothing about the data fitted.
+        cv <- cfg$crossValidationParam
+        X <- .jgX(g)
+        Y <- .jgY(g)
+        key <- rlang::hash(list(
+            X, Y, fitArgs$nestedData, cv$maxVariants, cfg$seed,
+            cfg$fitRetention, cfg$retainX
+        ))
+        fitArgs$trainingKey <- map_chr(set_names(rowTokens), function(token) {
+            opts <- .jointTwasGroupPriors(fitArgs, token, grp$cond, colnames(Y))
+            ma <- .jointTwasGroupMethodArgs(opts, token, X, grp$cond, cfg)
+            rlang::hash(list(
+                key, ma, opts$fmColumns[[token]], opts$dataDrivenPriorMatricesCv,
+                .jointTwasCvRequested(cv$weightMethods, token),
+                .twasFmHandoffCv(opts$fineMappingCv, token)
+            ))
+        })
+        cached <- compact(imap(cached, function(rows, token) {
+            if (every(rows, function(row) {
+                identical(cvResult(row)$trainingKey, fitArgs$trainingKey[[token]])
+            })) rows
+        }))
         # User and fine-mapping folds take precedence over cached folds.
         fitArgs$samplePartition <- fitArgs$samplePartition %||%
             .twasGroupPartition(g, cfg, cached)
@@ -4736,13 +4723,13 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     }
     if (is(pipeline, "TwasJointPipeline")) {
         cfg <- .jpConfig(pipeline)
-        if (.jointFitsFullData(cfg) &&
-            any(lengths(map(cached, weights)) == 0L)) {
+        if (any((lengths(map(cached, weights)) > 0L) != .jointFitsFullData(cfg))) {
             return(NULL)
         }
         cv <- cfg$crossValidationParam
-        if (.cvEnabled(cv) &&
-            !every(cached, function(e) .cvMatches(cvResult(e), cv))) {
+        if (!every(cached, function(e) {
+            if (.cvEnabled(cv)) .cvMatches(cvResult(e), cv) else is.null(cvResult(e))
+        })) {
             return(NULL)
         }
         scale <- cfg$standardized

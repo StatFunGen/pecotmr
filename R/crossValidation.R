@@ -78,7 +78,7 @@ NULL
 .cvCheckPartitions <- function(partitions) {
     if (any(map_lgl(partitions, is.null)) ||
         n_distinct(map_chr(partitions, .cvPartitionKey)) != 1L) {
-        abort("Nested CV requires the same fold partition for every method.")
+        abort("CV requires the same fold partition for every method.")
     }
 }
 
@@ -216,9 +216,13 @@ NULL
 .cvTargets <- function(d, partition, exclude = NULL) {
     Y <- d$Y
     fold <- .cvFoldsBySample(partition, rownames(Y))
-    for (f in setdiff(unique(fold), exclude)) {
-        adjusted <- .cvAdjustY(d, !fold %in% c(f, exclude))
-        Y[fold == f, ] <- adjusted[fold == f, ]
+    # Combining a loop label and a factor with c() can expose the factor's
+    # integer code. Keep the outer exclusion separate from the inner fold.
+    eligible <- !fold %in% exclude
+    for (f in unique(fold[eligible])) {
+        held <- fold == f
+        adjusted <- .cvAdjustY(d, eligible & !held)
+        Y[held, ] <- adjusted[held, ]
     }
     Y
 }
@@ -286,8 +290,6 @@ NULL
             abort("Single-fold priors or weights cannot score paired folds.")
         }
         if (length(foldIds) < 3L || length(foldIds) != fold ||
-            anyNA(samplePartition$Fold) ||
-            anyDuplicated(samplePartition$Sample) ||
             !setequal(samplePartition$Sample, rownames(Y))) {
             abort("Nested CV needs a complete partition of at least 3 folds.")
         }
@@ -359,10 +361,18 @@ NULL
 #' @importFrom checkmate checkAtomicVector checkMatrix
 .cvPrepareData <- function(X, Y, fold, verbose) {
     assertCount(fold, positive = TRUE, null.ok = TRUE)
-    assertMatrix(X)
+    Y <- .alignTwasY(X, Y, verbose)
+    .cvSetDimnames(X, Y)
+}
+
+# Both the full fit and every CV split index samples in X order. If either
+# side has no sample names, the caller supplies that order positionally.
+# @noRd
+.alignTwasY <- function(X, Y, verbose = 0) {
+    assertMatrix(X, row.names = if (!is.null(rownames(X))) "unique")
     assert(checkMatrix(Y), checkAtomicVector(Y), .var.name = "Y")
     if (is.vector(Y)) {
-        Y <- matrix(Y, ncol = 1)
+        Y <- as.matrix(Y)
         if (verbose >= 1) {
             msg <- glue(
                 "Y converted to matrix of {nrow(Y)} rows and {ncol(Y)} ",
@@ -371,8 +381,16 @@ NULL
             inform(msg)
         }
     }
-    assertMatrix(Y, nrows = nrow(X))
-    .cvSetDimnames(X, Y)
+    assertMatrix(
+        Y, nrows = nrow(X),
+        row.names = if (!is.null(rownames(Y))) "unique"
+    )
+    xIds <- rownames(X)
+    yIds <- rownames(Y)
+    if (is.null(xIds) || is.null(yIds) || identical(xIds, yIds)) return(Y)
+    idx <- match(xIds, yIds)
+    if (anyNA(idx)) abort("X and Y must have the same sample IDs.")
+    Y[idx, , drop = FALSE]
 }
 
 # @noRd
@@ -493,6 +511,12 @@ NULL
 
 # @noRd
 .cvValidatePartition <- function(samplePartitions, fold, sampleNames, verbose) {
+    # Ordinary CV permits training-only samples omitted from the partition.
+    .validateFoldPartition(samplePartitions, sampleNames = NULL)
+    labels <- samplePartitions$Fold
+    if (anyNA(labels) || any(!nzchar(as.character(labels)))) {
+        abort("Every sample in 'samplePartitions' needs a non-empty Fold.")
+    }
     if (!all(is_in(samplePartitions$Sample, sampleNames))) {
         abort("Some samples in 'samplePartitions' do not match 'X' and 'Y'.")
     }

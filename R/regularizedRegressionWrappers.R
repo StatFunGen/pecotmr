@@ -2408,6 +2408,13 @@ glmnetWeights <- function(
     }
     eff.wgt <- matrix(0, ncol = 1, nrow = ncol(X))
     keep <- .dropZeroVariance(X, "glmnetWeights")
+    .assertMethodOptions(methodArgs, "GlmnetOptions", "methodArgs")
+    if (.rrNoSignal(y, keep, methodArgs)) {
+        return(.rrInterceptOnly(X, y, keep, fitRetention))
+    }
+    if (sum(keep) < 2L) {
+        abort("glmnet needs at least two varying variants among the observed samples.")
+    }
     # `alpha` is the wrapper's own dial and is refused by GlmnetOptions()
     # itself, so there is no second check here. The three settings below are
     # literal defaults and stay overridable through `methodArgs`; the glmnet
@@ -2787,6 +2794,9 @@ mrashWeights <- function(
     retention <- arg_match(fitRetention)
     .assertRetainX(retainX, retention)
     keep <- .dropZeroVariance(X, "mrashWeights")
+    if (.rrNoSignal(y, keep, methodArgs)) {
+        return(.rrInterceptOnly(X, y, keep, retention))
+    }
     XKeep <- X[, keep, drop = FALSE]
     # as.list(): list_assign() rejects a MethodOptions outright as `.x`, the
     # same S4-SimpleList seam that makes c() append it instead of splicing.
@@ -3068,7 +3078,7 @@ bayesAlphabetWeights <- function(
     keep <- .dropZeroVariance(X, "bayesAlphabetWeights")
     XKeep <- X[, keep, drop = FALSE]
     h2 <- .alphabetIndividualH2(h2Estimate, h2EstimateParam, XKeep, response)
-    if (!is.matrix(response) && isTRUE(sd(response) == 0)) {
+    if (!is.matrix(response) && .rrNoSignal(response, keep, methodArgs)) {
         return(.rrInterceptOnly(X, response, keep, fitRetention))
     }
     fit <- exec(
@@ -7518,6 +7528,9 @@ ncvregWeights <- function(
     }
     eff.wgt <- matrix(0, ncol = 1, nrow = ncol(X))
     keep <- .dropZeroVariance(X, "ncvregWeights")
+    if (.rrNoSignal(y, keep, methodArgs)) {
+        return(.rrInterceptOnly(X, y, keep, fitRetention))
+    }
     user <- as.list(methodArgs)
     callArgs <- list_modify(
         list(
@@ -7838,6 +7851,9 @@ l0learnWeights <- function(
     }
     eff.wgt <- matrix(0, ncol = 1, nrow = ncol(X))
     keep <- .dropZeroVariance(X, "l0learnWeights")
+    if (.rrNoSignal(y, keep, methodArgs)) {
+        return(.rrInterceptOnly(X, y, keep, retention))
+    }
     user <- as.list(methodArgs)
     callArgs <- list_modify(
         list(
@@ -8011,6 +8027,9 @@ grpregWeights <- function(
         abort("Package 'grpreg' is required for this function.")
     }
     keep <- .dropZeroVariance(X, "grpregWeights")
+    if (.rrNoSignal(y, keep, methodArgs)) {
+        return(.rrInterceptOnly(X, y, keep, retention))
+    }
     run <- list(
         penalty = penalty,
         alpha = alpha,
@@ -8154,6 +8173,9 @@ abessWeights <- function(
         abort("Package 'abess' is required for this function.")
     }
     keep <- .dropZeroVariance(X, "abessWeights")
+    if (.rrNoSignal(y, keep, methodArgs)) {
+        return(.rrInterceptOnly(X, y, keep, retention))
+    }
     fitted <- .abessFitFor(
         X[, keep, drop = FALSE],
         y,
@@ -11326,7 +11348,7 @@ dprWeights <- function(
     w <- .dprCovariates(user[["w"]], nrow(X))
     user$w <- NULL
     interceptOnly <- ncol(w) == 1L && all(w == 1)
-    if (interceptOnly && isTRUE(sd(y) == 0)) {
+    if (interceptOnly && .rrNoSignal(y, keep, methodArgs)) {
         return(.rrInterceptOnly(X, y, keep, fitRetention))
     }
     callArgs <- list_modify(
@@ -11377,6 +11399,19 @@ dprWeights <- function(
 
 # Recover the training intercept after returning slopes to the input units.
 .rrIntercept <- function(X, y, weights) mean(y) - sum(colMeans(X) * weights)
+
+# A univariate fit needs variation in both the outcome and the predictors.
+# Without an intercept a constant outcome can still have nonzero slopes.
+# @noRd
+.rrNoSignal <- function(y, keep, methodArgs) {
+    if (.isConditionMatrix(y)) return(FALSE)
+    if (any(keep) && !isTRUE(sd(y) == 0)) return(FALSE)
+    if (isFALSE(methodArgs[["intercept"]]) || isFALSE(methodArgs[["fit.intercept"]])) {
+        if (!any(keep)) abort("No varying variants remain for a fit without an intercept.")
+        return(FALSE)
+    }
+    TRUE
+}
 
 # No slope or posterior to estimate for a constant response.
 # @noRd
@@ -11568,7 +11603,7 @@ sparsevbWeights <- function(
     user <- as.list(methodArgs)
     linear <- match.arg(user$family, c("linear", "logistic")) == "linear"
     center <- linear && !isFALSE(user$intercept)
-    if (center && isTRUE(sd(y) == 0)) {
+    if (center && .rrNoSignal(y, keep, methodArgs)) {
         return(.rrInterceptOnly(X, y, keep, retention))
     }
     xFit <- if (center) scale(XKeep, scale = FALSE) else XKeep

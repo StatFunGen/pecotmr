@@ -1622,17 +1622,15 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
     alpha <- .adjustPipsRenormAlpha(spec$alpha, cols)
     nKeep <- length(keepIdx)
     varAlpha <- alpha[, seq_len(nKeep), drop = FALSE]
+    # A slim fit can retain inactive effects for their nonzero TWAS weights.
+    # Only the effects eligible for credible sets contribute to PIPs.
+    active <- selectEffects(fit)
+    weighted <- .fitSlotWeights(fit, nrow(varAlpha))[active] *
+        varAlpha[active, , drop = FALSE]
     subsetFields <- list(
         alpha = alpha,
-        # Each effect active with its slot weight's probability, as susieR
-        pip = as.numeric(
-            1 -
-                apply(
-                    1 - .fitSlotWeights(fit, nrow(varAlpha)) * varAlpha,
-                    2L,
-                    prod
-                )
-        ),
+        # 1 - prod(1 - weighted) without rounding tiny probabilities to zero.
+        pip = as.numeric(-expm1(colSums(log1p(-weighted)))),
         null_index = if (length(spec$nullIdx) > 0L) nKeep + 1L,
         # Recorded BEFORE renormalization: after it every row sums to 1,
         # so the share that survived is only knowable at this point. This
@@ -1930,7 +1928,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
     effectIndex = seq_len(nrow(varAlpha)),
     priorTol = 1e-9
 ) {
-    idx <- if (is.null(V)) seq_len(nrow(varAlpha)) else which(V > priorTol)
+    idx <- selectEffects(list(alpha = varAlpha, V = V), priorTol)
     cs <- set_names(
         map(idx, .adjustPipsOneCs, varAlpha = varAlpha, coverage = coverage),
         str_c("L", effectIndex[idx])

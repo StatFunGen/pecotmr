@@ -73,6 +73,33 @@ test_that("adjustPips weights each effect by its slot weight", {
     )
 })
 
+test_that("adjustPips uses the same active effects for PIPs and credible sets", {
+    ids <- paste0("chr1:", 1:3, ":A:G")
+    fit <- list(
+        alpha = rbind(c(0.2, 0.3, 0.5), c(0.1, 0.4, 0.5), c(0.4, 1e-24, 0.6)),
+        V = c(0, 1e-9, 1),
+        slot_weights = c(0.1, 0.5, 0.8),
+        mu = diag(c(0, 1e-11, 2)),
+        sets = list(cs = list(L3 = c(1L, 3L)))
+    )
+    fit$pip <- 0.8 * fit$alpha[3, ]
+    tl <- data.frame(variant_id = ids, pip = fit$pip)
+    for (trim in c(FALSE, TRUE)) {
+        model <- .ppStoredFit(list(list(sets = fit$sets)), fit, trim, 1e-9, "susie")
+        row <- FineMappingRow(ids, model, tl)
+        same <- adjustPips(row, ids)
+        expect_equal(susieFit(same)$pip, fit$pip)
+        expect_equal(.fmrPartsTopLoci(same)$pip, fit$pip)
+
+        sub <- susieFit(adjustPips(row, ids[1:2]))
+        expect_identical(sub$sets$cs_index, 3L)
+        expect_equal(sub$pip[1], 0.8)
+        expect_equal(sub$pip[2] / 1e-24, 2)
+        # Effect 2 contributes to the weight even at the variance cutoff.
+        expect_equal(susieWeights(susieFit = sub)[2] / 1e-11, 0.5 * 0.4 / 0.5)
+    }
+})
+
 test_that("a credible set reports the attainable mass after subsetting", {
     alpha <- matrix(c(0.6, 0.2), 1L)
     cs <- .adjustPipsCsAtCoverage(alpha, NULL, 0.95)
@@ -638,7 +665,7 @@ test_that("mvSuSiE weights agree after restricting full and slim fits", {
     ids <- paste0("chr1:", 1:3, ":A:G")
     fit <- list(
         alpha = matrix(c(0.2, 0.5, 0.3), 1L),
-        pip = c(0.2, 0.5, 0.3), V = 1e-11,
+        pip = numeric(3L), V = 1e-11,
         mu = array(1:6, c(1L, 3L, 2L)),
         X_column_scale_factors = cbind(1:3, 3:1),
         intercept = c(1, 2)
@@ -646,6 +673,7 @@ test_that("mvSuSiE weights agree after restricting full and slim fits", {
     subsetWeights <- function(model) {
         row <- FineMappingRow(ids, model, data.frame(variant_id = ids, pip = fit$pip))
         subset <- adjustPips(row, ids[c(1, 3)])
+        expect_equal(susieFit(subset)$pip, numeric(2L))
         mvsusieWeights(mvsusieFit = susieFit(subset))
     }
     slim <- function(f) .ppStoredFit(list(list()), f, TRUE, 1e-9, "mvsusie")

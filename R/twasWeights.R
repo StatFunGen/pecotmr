@@ -2174,6 +2174,7 @@ setMethod("show", "TwasWeights", function(object) {
     if (length(nms) <= 1L) {
         return(nms)
     }
+    if (!is.null(backend)) backend <- arg_match(backend, names(nms))
     unname(nms[[backend %||% names(nms)[[1L]]]])
 }
 
@@ -2727,15 +2728,18 @@ setMethod("show", "TwasWeights", function(object) {
         if (!is.null(given)) return(list(weights = given))
         if (!is.null(ctx$dataDrivenPriorMatricesCv) &&
             is_in(method, c("mrmash_weights", "mrmashWeights"))) {
-            args$dataDrivenPriorMatrices <- ctx$dataDrivenPriorMatricesCv[[j]] %||%
-                args$dataDrivenPriorMatrices
+            # A factor's internal code need not be its fold label.
+            priors <- ctx$dataDrivenPriorMatricesCv
+            labels <- names(priors) %||% as.character(seq_along(priors))
+            .twasCheckIds(labels, "fold")
+            prior <- priors[[match(as.character(j), labels)]]
+            if (is.null(prior)) abort(glue("Missing mr.mash prior for fold {j}."))
+            args$dataDrivenPriorMatrices <- prior
         }
         .twasFitWeightsMatrix(method, args, ctx)
     })
-    keys <- str_remove(names(results), "_weights$|Weights$")
-    weights <- set_names(map(results, "weights"), keys)
     list(
-        weights = weights[!duplicated(keys, fromLast = TRUE)],
+        weights = set_names(map(results, "weights"), .twasMethodKeys(results)),
         fits = map(results, "methodFit")
     )
 }
@@ -2762,6 +2766,12 @@ setMethod("show", "TwasWeights", function(object) {
             "cvResult(), which names them."
         ))
     }
+    if (is.null(colnames(Xtr))) {
+        abort("twasWeightsCv: X needs variant names to align fold weights.")
+    }
+    .twasCheckIds(rownames(fw), "variant")
+    .twasCheckIds(colnames(Xtr), "variant")
+    .twasCheckIds(colnames(fw), "fold")
     perOutcome <- .twasFoldOutcomeWeights(fw, key, Ytr, mk)
     hit <- match(rownames(fw), colnames(Xtr))
     W <- matrix(0, ncol(Xtr), ncol(Ytr), dimnames = list(colnames(Xtr), NULL))
@@ -2779,6 +2789,11 @@ setMethod("show", "TwasWeights", function(object) {
         return(matrix(fw[, key], nrow(fw), ncol(Ytr)))
     }
     outcomes <- colnames(Ytr)
+    if (is.null(outcomes)) {
+        abort("twasWeightsCv: Y needs outcome names to align fold weights.")
+    }
+    .twasCheckIds(outcomes, "outcome")
+    .twasCheckIds(dimnames(fw)[[3L]], "outcome")
     missing <- setdiff(outcomes, dimnames(fw)[[3L]])
     if (length(missing) > 0L) {
         missingStr <- str_flatten(missing, ", ")
@@ -2853,7 +2868,8 @@ setMethod("show", "TwasWeights", function(object) {
 #'   must have been produced on \code{samplePartitions}, since weights
 #'   trained on different folds would leak held-out samples.
 #' @param dataDrivenPriorMatricesCv Optional list, one element per fold, of
-#'   data-driven prior matrices for the mr.mash learner.
+#'   data-driven prior matrices for the mr.mash learner. Name entries by
+#'   fold label or supply an unnamed list for folds 1 through K.
 #' @return A list with the following components:
 #' \itemize{
 #'   \item `samplePartition`: A dataframe showing the sample partitioning used
@@ -3091,7 +3107,13 @@ twasWeightsCv <- function(
             "set.seed() for reproducibility."
         ))
     }
-    .twasAsMethodRecord(weightMethods)
+    methods <- .twasAsMethodRecord(weightMethods)
+    for (args in methods) {
+        if (!is.null(args[["mrmashFit"]])) {
+            abort("twasWeightsCv: omit mrmashFit to refit on each fold.")
+        }
+    }
+    methods
 }
 
 # Whether `foldWeights` carries per-fold weights for `tk`.
@@ -3106,7 +3128,7 @@ twasWeightsCv <- function(
 # verbose).
 # @noRd
 .computeMethodWeights <- function(methodName, weightMethods, ctx) {
-    shortName <- str_remove(methodName, "_weights$")
+    shortName <- str_remove(methodName, "(_weights|Weights)$")
     if (ctx$verbose >= 1) {
         inform(glue("  Fitting {shortName} ..."))
         tic()
@@ -3120,17 +3142,12 @@ twasWeightsCv <- function(
         colnames(ctx$X),
         colnames(ctx$Y)
     )
-    result <- if (is.null(fit$methodFit)) {
-        embedded
-    } else {
-        `attr<-`(embedded, "fit", fit$methodFit)
-    }
     if (ctx$verbose >= 1) {
         elapsed <- toc(quiet = TRUE)
         secs <- sprintf("%.1f", elapsed$toc - elapsed$tic)
         inform(glue("  Fitting {shortName} done in {secs}s"))
     }
-    result
+    list(weights = embedded, methodFit = fit$methodFit)
 }
 
 # Pass the retention level down to the target weight function when the caller
@@ -3176,13 +3193,57 @@ twasWeightsCv <- function(
 .twasFitWeightsMatrix <- function(method, args, ctx) {
     fnName <- .resolveMethodFunction(method, args)
     args <- .twasApplyRetainFit(args, ctx$fitRetention, ctx$retainX, fnName)
-    fit <- if (.twasFitsWholeY(fnName)) {
+    if (.twasFitsWholeY(fnName)) {
         .twasFitMultivariate(fnName, args, ctx)
     } else {
         .twasFitUnivariate(fnName, args, ctx)
     }
-    rownames(fit$weights) <- colnames(ctx$Xfiltered)
-    fit
+}
+
+# @noRd
+.twasCheckIds <- function(x, what) {
+    if (anyNA(x) || any(!nzchar(x)) || anyDuplicated(x)) {
+        abort(glue("TWAS {what} names must be nonempty and unique."))
+    }
+}
+
+# Match only unambiguous names. NULL leaves the caller to check dimensions
+# before positional use. A subset may omit filtered or unused variants.
+# @noRd
+.twasMatchIds <- function(want, have, what, subset = FALSE) {
+    .twasCheckIds(want, what)
+    .twasCheckIds(have, what)
+    if (is.null(want) || is.null(have)) return(NULL)
+    idx <- match(want, have)
+    if (anyNA(idx) || (!subset && length(want) != length(have))) {
+        abort(glue("TWAS {what} names do not match."))
+    }
+    idx
+}
+
+# Align an axis of the weights before any assignment can recycle it.
+# @noRd
+.twasWeightOrder <- function(want, size, have, n, what) {
+    idx <- .twasMatchIds(want, have, what, subset = what == "variant")
+    if (!is.null(idx)) return(idx)
+    if (n != size) abort(glue("Expected {size} {what} weights, got {n}."))
+    seq_len(size)
+}
+
+# A trimmed fine-mapping fit may name its variants only on its PIPs.
+# @noRd
+.twasFittedRows <- function(w, X, fnName, args) {
+    ids <- if (is.matrix(w)) rownames(w) else names(w)
+    token <- .twasFmTokenFor(fnName)
+    if (is.null(ids) && !is.na(token)) {
+        fitArg <- .twasFineMappingMethodAdapters[[token]]$fitArg
+        fitIds <- .twasFitOwnIds(args[[fitArg]])
+        if (length(fitIds) && length(fitIds) != NROW(w)) {
+            abort(glue("{fnName} needs one variant ID per weight row."))
+        }
+        if (length(fitIds)) ids <- fitIds
+    }
+    .twasWeightOrder(colnames(X), ncol(X), ids, NROW(w), "variant")
 }
 
 # Whether weight function `fnName` fits every column of Y at once, as it does
@@ -3212,17 +3273,18 @@ twasWeightsCv <- function(
         ))
     }
     fitted <- .twasFit(fnName, list(X = ctx$Xfiltered, Y = ctx$Y), args, ctx)
-    methodFit <- attr(fitted, "fit")
-    attr(fitted, "fit") <- NULL
-    # validColumns is a logical flag over every column of X; the fit was made on
-    # Xfiltered, i.e. only the TRUE columns, so compare against that count and
-    # select by the retained column names when a method reports more rows.
-    weightsMatrix <- if (nrow(fitted) == ncol(ctx$Xfiltered)) {
-        fitted
-    } else {
-        fitted[colnames(ctx$Xfiltered), , drop = FALSE]
+    if (!is.matrix(fitted)) {
+        abort(glue("{fnName} must return a variants by outcomes matrix."))
     }
-    list(weights = weightsMatrix, methodFit = methodFit)
+    rows <- .twasFittedRows(fitted, ctx$Xfiltered, fnName, args)
+    cols <- .twasWeightOrder(
+        colnames(ctx$Y), ncol(ctx$Y), colnames(fitted), ncol(fitted), "outcome"
+    )
+    # CV joins held-out genotypes to weights by variant, even for an
+    # unnamed backend result that was checked positionally above.
+    w <- fitted[rows, cols, drop = FALSE]
+    dimnames(w) <- list(colnames(ctx$Xfiltered), colnames(ctx$Y))
+    list(weights = w, methodFit = attr(fitted, "fit"))
 }
 
 # Univariate fit: apply the method to each column of Y, filling a zero-init
@@ -3241,7 +3303,8 @@ twasWeightsCv <- function(
         weights = matrix(
             unname(list_c(map(columns, "weights"))),
             nrow = ncol(ctx$Xfiltered),
-            ncol = ncol(ctx$Y)
+            ncol = ncol(ctx$Y),
+            dimnames = list(colnames(ctx$Xfiltered), colnames(ctx$Y))
         ),
         methodFit = if (length(fits) == 1L) {
             fits[[1L]]
@@ -3266,14 +3329,23 @@ twasWeightsCv <- function(
         varying <- .nonzeroVarColumns(X)
         X <- X[, varying, drop = FALSE]
     }
-    # A training fold with constant expression has only an intercept.
-    if (isTRUE(sd(y) == 0) && !isFALSE(args[["intercept"]]) &&
-        !isFALSE(args[["fit.intercept"]]) && is.na(.twasFmTokenFor(fnName))) {
-        w <- .rrInterceptOnly(ctx$Xfiltered, y, TRUE, ctx$fitRetention)
-        return(list(weights = as.numeric(w), fit = attr(w, "fit")))
+    if (is.na(.twasFmTokenFor(fnName))) {
+        if (length(y) < 2L) {
+            abort(glue("{fnName}: outcome {k} needs at least two observed samples."))
+        }
+        # With explicit settings, let the wrapper check them before deciding
+        # whether this is an intercept-only fit.
+        if (!length(args) && (ncol(X) == 0L || isTRUE(sd(y) == 0))) {
+            w <- .rrInterceptOnly(ctx$Xfiltered, y, varying %||% TRUE, ctx$fitRetention)
+            return(list(weights = as.numeric(w), fit = attr(w, "fit")))
+        }
     }
     w <- .twasFit(fnName, list(X = X, y = y), args, ctx)
-    own <- if (is.matrix(w)) w[, min(k, ncol(w))] else w
+    if (NCOL(w) != 1L) {
+        abort(glue("{fnName} must return one weight per variant."))
+    }
+    rows <- .twasFittedRows(w, X, fnName, args)
+    own <- as.numeric(w)[rows]
     if (!is.null(varying)) {
         own <- replace(numeric(ncol(ctx$Xfiltered)), varying, unname(own))
     }
@@ -3282,84 +3354,33 @@ twasWeightsCv <- function(
 
 # @noRd
 .twasFit <- function(fnName, data, args, ctx) {
+    # Estimate sparsity on the same rows as this fit, including during CV.
+    if (isTRUE(attr(args, "estimatePi"))) {
+        y <- data$y %||% data$Y[, 1L]
+        observed <- !is.na(y)
+        if (isTRUE(sd(y[observed]) > 0) && ncol(data$X)) {
+            w <- .quietEval(mrashWeights(
+                data$X[observed, , drop = FALSE], y[observed], fitRetention = "slim"
+            ))
+            args$pi <- .mrashSparsity(attr(w, "fit"))
+        }
+    }
     call <- .twasWeightCallArgs(fnName, data, args)
     if (ctx$verbose < 2) return(.quietEval(exec(fnName, !!!call)))
     exec(fnName, !!!call)
 }
 
-# Assemble the (study, context, trait, method, entry) row vectors for the
-# TwasWeights collection from the fitted `weightsList`. `ctx` carries the shared
-# identity + flags (study, context, trait, Y, fitRetention, standardized,
-# dataType).
+# Each method contributes one cell to the gene. Multiple outcomes are
+# columns of its weight matrix, with their fits in the same order.
 # @noRd
-.buildTwasWeightEntries <- function(weightsList, variantIds, ctx) {
-    rows <- list_flatten(map(
-        names(weightsList),
-        .twasMethodRowsFor,
-        weightsList = weightsList,
-        variantIds = variantIds,
-        ctx = ctx
-    ))
-    list(
-        study = map_chr(rows, "study"),
-        context = map_chr(rows, "context"),
-        trait = map_chr(rows, "trait"),
-        method = map_chr(rows, "method"),
-        entry = map(rows, "entry")
-    )
-}
-
-# One TwasWeightsRow for a (variantIds, weights) pair with the shared flags.
-# @noRd
-.twasEntry <- function(variantIds, weights, fits, ctx) {
+.twasEntry <- function(result, variantIds, ctx) {
+    w <- result$weights
     TwasWeightsRow(
         variantIds = variantIds,
-        weights = weights,
-        methodFits = fits,
-        cvResult = NULL,
+        weights = if (ncol(w) == 1L) w[, 1L] else w,
+        methodFits = if (ctx$fitRetention != "none") result$methodFit,
         weightStandardized = ctx$standardized,
         weightsDataType = ctx$dataType
-    )
-}
-
-# Row-records for one fitted method. When trait/context were supplied per-row
-# (length == ncol(Y)) emit one (method, outcome) row per Y column; otherwise a
-# single row carrying the (possibly multi-column) weights matrix as-is.
-# @noRd
-.twasMethodRows <- function(m, wMat, variantIds, ctx) {
-    fitVal <- attr(wMat, "fit")
-    wMat <- `attr<-`(wMat, "fit", NULL)
-    fits <- if (!identical(ctx$fitRetention, "none")) fitVal else NULL
-    shortMethod <- str_remove(m, "(_weights|Weights)$")
-    nY <- ncol(ctx$Y)
-    perOutcome <- length(ctx$trait) == nY &&
-        is_in(length(ctx$context), c(1L, nY))
-    if (!perOutcome) {
-        wPayload <- if (ncol(wMat) == 1L) drop(wMat) else wMat
-        return(list(list(
-            study = ctx$study[1L],
-            context = ctx$context[1L],
-            trait = ctx$trait[1L],
-            method = shortMethod,
-            entry = .twasEntry(variantIds, wPayload, fits, ctx)
-        )))
-    }
-    contextV <- if (length(ctx$context) == 1L) {
-        rep(ctx$context, nY)
-    } else {
-        ctx$context
-    }
-    studyV <- if (length(ctx$study) == 1L) rep(ctx$study, nY) else ctx$study
-    map(
-        seq_len(nY),
-        .twasMethodRowAt,
-        studyV = studyV,
-        contextV = contextV,
-        ctx = ctx,
-        shortMethod = shortMethod,
-        variantIds = variantIds,
-        wMat = wMat,
-        fits = fits
     )
 }
 
@@ -3509,20 +3530,7 @@ learnTwasWeights <- function(
     assertString(trait)
 }
 
-# Validate X/Y shapes; coerce a vector Y to a one-column matrix. Returns Y.
-# @noRd
-#' @importFrom checkmate assert assertMatrix checkAtomicVector checkMatrix
-.twasValidateXY <- function(X, Y) {
-    assertMatrix(X)
-    assert(checkMatrix(Y), checkAtomicVector(Y), .var.name = "Y")
-    if (is.vector(Y)) {
-        Y <- matrix(Y, ncol = 1)
-    }
-    assertMatrix(Y, nrows = nrow(X))
-    Y
-}
-
-# Variant ids for the weight rows: colnames(X), or synthetic variant_i labels.
+# Variant ids for the weight rows come from colnames(X).
 # @noRd
 .twasVariantIds <- function(X) {
     # An unnamed genotype matrix carries no variant identity, and a synthetic
@@ -3552,15 +3560,6 @@ learnTwasWeights <- function(
         seed = ctx$rngSeed
     )
     set_names(weightsList, names(weightMethods))
-}
-
-# Set weight-matrix rownames to colnames(X), preserving any retained `fit` attr.
-# @noRd
-.twasApplyRownames <- function(weightsList, X) {
-    if (is.null(colnames(X))) {
-        return(weightsList)
-    }
-    map(weightsList, .twasSetRownames, X = X)
 }
 
 # Whether a fine-mapping token's fit is already available -- on the method's
@@ -3610,7 +3609,7 @@ learnTwasWeights <- function(
     .applySeed(seed)
     # fitRetention arrives already matched: learnTwasWeights is the only
     # caller and validates it there, where the choices are declared.
-    Y <- .twasValidateXY(X, Y)
+    Y <- .alignTwasY(X, Y)
     resolvedMethods <- .twasAsMethodRecord(weightMethods)
     .twasRequireLearnFits(resolvedMethods, fittedModels)
     if (retainX) {
@@ -3624,9 +3623,6 @@ learnTwasWeights <- function(
         Y = Y,
         Xfiltered = Xfiltered,
         validColumns = validColumns,
-        study = studyName,
-        context = context,
-        trait = trait,
         fitRetention = fitRetention,
         retainX = retainX,
         standardized = weightStandardized,
@@ -3634,35 +3630,37 @@ learnTwasWeights <- function(
         verbose = verbose,
         rngSeed = seed
     )
-    weightsList <- .twasFitAllMethods(prepared, ctx, BPPARAM) |>
-        .twasApplyRownames(X)
-    rows <- .buildTwasWeightEntries(weightsList, .twasVariantIds(X), ctx)
-    .twasLearnResult(rows, ldReference)
-}
-
-# The learn path's column-wise row record as a TwasWeights collection. NOT
-# the pipeline's same-shaped helper, which takes a LIST of per-row records
-# and map_chr()s across them -- a different input entirely, and sharing a
-# name with it would let collate order decide which one a call reaches.
-# @noRd
-.twasLearnResult <- function(rows, ldReference) {
+    ids <- .twasVariantIds(X)
+    results <- .twasFitAllMethods(prepared, ctx, BPPARAM)
+    n <- length(results)
     TwasWeights(
-        studyName = rows$study,
-        context = rows$context,
-        trait = rows$trait,
-        method = rows$method,
-        entry = rows$entry,
+        studyName = rep(studyName, n),
+        context = rep(context, n),
+        trait = rep(trait, n),
+        method = .twasMethodKeys(results),
+        entry = unname(map(results, .twasEntry, variantIds = ids, ctx = ctx)),
         ldReference = ldReference
     )
 }
 
-# `weightMethods` takes the method record or a character shorthand for it.
+# @noRd
+.twasMethodKeys <- function(methods) {
+    str_remove(names(methods), "(_weights|Weights)$")
+}
+
+# A method must have a single set of options under either spelling.
 # @noRd
 .twasAsMethodRecord <- function(weightMethods) {
     if (is.character(weightMethods)) {
-        return(.twasMethodLookup(weightMethods))
+        weightMethods <- .twasMethodLookup(weightMethods)
+    } else {
+        .twasCheckCovariates(weightMethods)
     }
-    .twasCheckCovariates(weightMethods)
+    keys <- .twasMethodToken(.twasMethodKeys(weightMethods))
+    if (length(keys) != length(weightMethods) || anyNA(keys) ||
+        any(!nzchar(keys)) || anyDuplicated(keys)) {
+        abort("weightMethods must name each method once.")
+    }
     weightMethods
 }
 
@@ -3684,24 +3682,17 @@ learnTwasWeights <- function(
 
 #' Predict outcomes using TWAS weights
 #'
-#' This function takes a matrix of predictors (\code{X}) and a list of TWAS
-#' (transcriptome-wide association studies) weights (\code{weightsList}), and
-#' calculates the predicted outcomes by multiplying \code{X} by each set of
-#' weights in \code{weightsList}. The names of the elements in the output list
-#' are derived from the names in \code{weightsList}, with "_weights" replaced by
-#' "_predicted".
+#' @param X A matrix or data frame of samples by variants.
+#' @param weightsList A \code{TwasWeights} collection or a list of weight
+#'   vectors or matrices with one row per variant. When both sides name
+#'   variants, each method uses the matching columns of \code{X}. Otherwise
+#'   the variants must be in the same order and the counts must agree.
 #'
-#' @param X A matrix or data frame of predictors where each row is an
-#'   observation and each column is a variable.
-#' @param weightsList A list of numeric vectors representing the weights for
-#'   each predictor. The names of the list elements should follow the pattern
-#'   \code{[outcome]_weights}, where \code{[outcome]} is the name of the outcome
-#'   variable that the weights are associated with.
-#'
-#' @return A named list of numeric vectors, where each vector is the predicted
-#'   outcome for the corresponding set of weights in \code{weightsList}. The
-#'   names of the list elements are derived from the names in \code{weightsList}
-#'   by replacing "_weights" with "_predicted".
+#' @return A list of matrices of predictions, one per set of weights. A
+#'   suffix of \code{_weights} or \code{Weights} becomes \code{_predicted}
+#'   or \code{Predicted}. When a method occurs more than once in a
+#'   \code{TwasWeights} collection, names include the corresponding row
+#'   number, e.g. \code{row2_ridge_predicted}.
 #'
 #' @export
 #' @examples
@@ -3724,19 +3715,22 @@ twasPredict <- function(X, weightsList) {
         .var.name = "weightsList"
     )
     if (is(weightsList, "TwasWeights")) {
-        # ensembleWeights() reads one <method>_predicted column per method.
         cells <- .twasCells(weightsList)
-        wl <- set_names(
+        keys <- cells$method
+        if (anyDuplicated(keys)) {
+            keys <- str_c("row", cells$row, "_", keys)
+        }
+        weightsList <- set_names(
             map2(cells$row, cells$method, .twasCellWeightsAt, x = weightsList),
-            str_c(cells$method, "_weights")
+            str_c(keys, "_weights")
         )
-    } else {
-        wl <- weightsList
     }
-    set_names(
-        map(wl, .twasPredictOne, X = X),
-        .renameSuffix(names(wl), "predicted")
-    )
+    keys <- .renameSuffix(names(weightsList), "predicted")
+    if (anyDuplicated(keys)) {
+        abort("twasPredict: weights must have unique prediction names.")
+    }
+    if (length(keys)) names(weightsList) <- keys
+    map(weightsList, .twasPredictOne, X = as.matrix(X))
 }
 
 #' Estimate Sparsity from mr.ash Mixture Proportions
@@ -3767,6 +3761,10 @@ estimateSparsity <- function(weightResults) {
         abort("mr.ash entry not found in TwasWeights.")
     }
     fit <- methodFits(.twrCellParts(weightResults, cells$row[[idx]], "mrash"))
+    .mrashSparsity(fit)
+}
+
+.mrashSparsity <- function(fit) {
     # A univariate fit to several outcomes retains one fit per column.
     pi <- fit[["pi"]] %||% pluck(fit, 1L, "pi")
     if (is.null(pi)) {
@@ -3836,55 +3834,19 @@ estimateSparsity <- function(weightResults) {
     c(baseArgs, .splitMethodArgs(fnName, userArgs))
 }
 
-# The row-records for method `m` in `weightsList` (keyed lookup + build).
-# @noRd
-.twasMethodRowsFor <- function(m, weightsList, variantIds, ctx) {
-    .twasMethodRows(m, weightsList[[m]], variantIds, ctx)
-}
-
-# One (method, outcome) row-record for Y column `k`.
-# @noRd
-.twasMethodRowAt <- function(
-    k,
-    studyV,
-    contextV,
-    ctx,
-    shortMethod,
-    variantIds,
-    wMat,
-    fits
-) {
-    list(
-        study = studyV[k],
-        context = contextV[k],
-        trait = ctx$trait[k],
-        method = shortMethod,
-        entry = .twasEntry(variantIds, wMat[, k], fits, ctx)
-    )
-}
-
-# Set one weight matrix's rownames to colnames(X), preserving any `fit` attr.
-# @noRd
-.twasSetRownames <- function(x, X) {
-    fit <- attr(x, "fit")
-    named <- `rownames<-`(x, colnames(X))
-    if (is.null(fit)) {
-        return(named)
-    }
-    `attr<-`(named, "fit", fit)
-}
-
 # The weights of method `method` of row `row` of `x`.
 # @noRd
 .twasCellWeightsAt <- function(row, method, x) {
     weights(.twrCellParts(x, row, method))
 }
 
-# X %*% w for one weight vector/matrix (coerced to a 1-column matrix if needed).
+# A collection can include different variant sets in different cells.
 # @noRd
 .twasPredictOne <- function(w, X) {
-    if (!is.matrix(w)) {
-        w <- matrix(w, ncol = 1)
-    }
-    X %*% w
+    if (is.null(w)) abort("twasPredict requires fitted weights.")
+    w <- as.matrix(w)
+    idx <- .twasWeightOrder(
+        rownames(w), nrow(w), colnames(X), ncol(X), "variant"
+    )
+    X[, idx, drop = FALSE] %*% w
 }

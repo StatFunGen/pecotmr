@@ -1383,7 +1383,7 @@ setMethod(
         return(NULL)
     }
     if (length(dim(arr)) == 3L) {
-        if (is.null(conditionIdx)) {
+        if (is.null(conditionIdx) || is.na(conditionIdx)) {
             return(NULL)
         }
         # Keep the effects x variants shape even for one effect.
@@ -1889,6 +1889,11 @@ buildTopLoci <- function(
 # Each slot contributes in proportion to its probability of being active.
 .susieEffects <- function(fit, conditionIdx, nV) {
     fit <- .susieConditionFit(fit, conditionIdx)
+    # A joint summary has no single condition's effect or genotype scale.
+    if (length(dim(fit[["mu"]])) == 3L) {
+        fit$mu <- NULL
+        fit$X_column_scale_factors <- NULL
+    }
     alpha <- as.matrix(fit$alpha)
     mu <- fit[["mu"]]
     scaleFactors <- .fitScaleFactors(fit, nV)

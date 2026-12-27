@@ -1324,12 +1324,11 @@ test_that("each condition reads its own column of the fine-mapping fit", {
             matrix(
                 rep(c(1, 2), each = ncol(X)),
                 ncol = 2L,
-                dimnames = list(colnames(X), c("liver", "brain"))
+                dimnames = list(colnames(X), if (named) c("liver", "brain"))
             )
         },
         .package = "pecotmr"
     )
-    res <- .tp_mvsusieRun(qd, fmr)
     weightOf <- function(cx) {
         cell <- pecotmr:::.twrCellParts(
             res,
@@ -1338,8 +1337,11 @@ test_that("each condition reads its own column of the fine-mapping fit", {
         )
         unique(unname(weights(cell)))
     }
-    expect_equal(weightOf("brain"), 2)
-    expect_equal(weightOf("liver"), 1)
+    for (named in c(TRUE, FALSE)) {
+        res <- .tp_mvsusieRun(qd, fmr)
+        expect_equal(weightOf("brain"), 2)
+        expect_equal(weightOf("liver"), 1)
+    }
 })
 
 test_that("a group no fine-mapping fit covers exactly stops the run", {
@@ -1874,6 +1876,7 @@ test_that("a nested CV-only cache still needs a full-data fit", {
     )
     expect_length(weights(full), 20L)
     expect_length(cvResult(full)$inner, 3 * 40)
+    expect_null(cvResult(.tp_lassoCv(qd, full, folds = 0)))
 })
 
 test_that("ordinary CV replaces cached predictions when the folds change", {
@@ -2344,7 +2347,7 @@ test_that("ensembleWeights keeps data frame row names and checks matrix rows", {
     cv <- list(prediction = list(a = a, b = a + seq_along(ids)))
     expect_equal(ensembleWeights(cv, y)$methodPerformance[["a"]], 1)
     cv$prediction$b <- a[-1L, , drop = FALSE]
-    expect_error(ensembleWeights(cv, y), "subscript out of bounds")
+    expect_error(ensembleWeights(cv, y), "sample names do not match")
 })
 
 test_that("ensembleWeights: errors when no common sample names", {
@@ -3433,8 +3436,8 @@ test_that(".unpackMashPrior routes a MashPrior into the CV arguments", {
     expect_length(r3$priors$folds, 3L)
     expect_identical(r3$samplePartition, sp)
 
-    # An explicit partition wins over the bundle's.
-    expect_identical(unpack(mpC, spX)$samplePartition, spX)
+    expect_identical(unpack(mpC, sp[6:1, ])$samplePartition, sp[6:1, ])
+    expect_error(unpack(mpC, spX), "same fold partition")
 
     # A non-MashPrior is rejected.
     expect_error(unpack(priors), "MashPrior")
@@ -3955,7 +3958,7 @@ test_that("ensembleWeights warns on a non-list or mismatched twasWeightList", {
             Y = y,
             twasWeightList = named
         ),
-        "on other variants"
+        "variant names do not match"
     )
 })
 
@@ -5882,7 +5885,7 @@ test_that(".ensembleAccumulateWeights returns a matrix for multi-context", {
     expect_equal(out, 0.25 * w1 + 0.75 * w2)
 })
 
-test_that(".ensembleAccumulateWeights skips a dim-mismatched member", {
+test_that(".ensembleAccumulateWeights never returns a partial sum", {
     w1 <- matrix(
         c(1, 2, 3, 4),
         nrow = 2L,
@@ -5897,8 +5900,7 @@ test_that(".ensembleAccumulateWeights skips a dim-mismatched member", {
         ),
         "inconsistent dimensions"
     )
-    # Only the conforming member contributes; its zeta is NOT renormalized.
-    expect_equal(out, 0.5 * w1)
+    expect_null(out)
 })
 
 # ---------------------------------------------------------------------------
@@ -8275,4 +8277,76 @@ test_that("a MultiStudyQtlDataset's heritability tuples are each study's", {
         "bayesC",
         list(param = NULL, value = NULL)
     ))
+})
+
+test_that("resuming TWAS reuses only matching training data and CV settings", {
+    local_mocked_bindings(.handleDosage = .tp_mockExtractor(), .package = "pecotmr")
+    local_mocked_bindings(
+        enetWeights = function(X, y, alpha, ...) alpha * crossprod(X, y) / nrow(X),
+        .package = "pecotmr"
+    )
+    qd <- .tp_makeQtlDataset(traits = "ENSG_A")
+    run <- function(cache = NULL, cap = NULL, adjust = TRUE, full = TRUE, alpha = 0.5) {
+        twasWeightsPipeline(
+            qd, methods = list(enet = list(alpha = alpha)),
+            twasWeights = cache, cisWindow = 1000L,
+            residualizationParam = ResidualizationParam(
+                residualizePhenotype = adjust
+            ),
+            crossValidationParam = CrossValidationParam(
+                folds = 3, nested = TRUE, maxVariants = cap, fitFullData = full,
+                samplePartition = data.frame(
+                    Sample = paste0("s", 1:40), Fold = rep(1:3, length.out = 40)
+                )
+            ),
+            seed = 123, verbose = 0
+        )
+    }
+    old <- run()
+    for (args in list(
+        list(cap = 8L), list(adjust = FALSE), list(full = FALSE), list(alpha = 0.8)
+    )) {
+        fresh <- exec(run, !!!args)
+        resumed <- exec(run, old, !!!args)
+        expect_identical(cvResult(resumed), cvResult(fresh))
+        expect_identical(weights(resumed), weights(fresh))
+    }
+    local_mocked_bindings(.cvRunFold = function(...) stop("refit"), .package = "pecotmr")
+    expect_identical(cvResult(run(old)), cvResult(old))
+})
+
+test_that("ensemble predictions and weights follow sample, variant and trait IDs", {
+    set.seed(49)
+    ids <- paste0("s", 1:30)
+    a <- set_names(rnorm(30), ids)
+    b <- set_names(rnorm(30), ids)
+    y <- (a + b) / 2
+    w <- matrix(1:6, 3, dimnames = list(letters[1:3], c("x", "y")))
+    fit <- function(pred, wt = list(a_weights = w, b_weights = w[3:1, 2:1])) {
+        ensembleWeights(
+            list(prediction = list(a_predicted = a, b_predicted = pred)),
+            rev(y), wt
+        )
+    }
+    res <- fit(as.matrix(rev(b)))
+    expect_equal(unname(res$methodCoef), c(.5, .5), tolerance = 1e-6)
+    expect_equal(res$ensembleTwasWeights, w, tolerance = 1e-6)
+    expect_equal(fit(b), res)
+    expect_error(fit(b, list(a_weights = w)), "b_weights")
+    expect_error(fit(b[-1]), "sample")
+    expect_error(fit(set_names(b, rep(ids[1], 30))), "unique")
+    expect_error(fit(unname(b[-1])), "Prediction length")
+    expect_equal(fit(a * 0, list(a_weights = w))$ensembleTwasWeights, w)
+})
+
+test_that("the selected trait follows Y even if all prediction columns move", {
+    set.seed(17)
+    a <- rnorm(40)
+    b <- rnorm(40)
+    y <- cbind(first = .2 * a + .8 * b, second = b)
+    cv <- list(prediction = list(
+        a_predicted = cbind(second = b, first = a),
+        b_predicted = cbind(second = a, first = b)
+    ))
+    expect_equal(ensembleWeights(cv, y)$methodCoef, c(a = .2, b = .8), tolerance = 1e-6)
 })

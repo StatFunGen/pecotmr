@@ -77,7 +77,8 @@ is scoped to the call, so the session RNG is left as it was found.
 \code{NULL} (default) seeds neither.}
 
 \item{dataDrivenPriorMatricesCv}{Optional list, one element per fold, of
-data-driven prior matrices for the mr.mash learner.}
+data-driven prior matrices for the mr.mash learner. Name entries by
+fold label or supply an unnamed list for folds 1 through K.}
 
 \item{foldWeights}{Optional per-fold weights of fine-mapping methods, as
 \code{method -> variants x folds} matrix (rows named by variant, columns

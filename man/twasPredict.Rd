@@ -7,27 +7,22 @@
 twasPredict(X, weightsList)
 }
 \arguments{
-\item{X}{A matrix or data frame of predictors where each row is an
-observation and each column is a variable.}
+\item{X}{A matrix or data frame of samples by variants.}
 
-\item{weightsList}{A list of numeric vectors representing the weights for
-each predictor. The names of the list elements should follow the pattern
-\code{[outcome]_weights}, where \code{[outcome]} is the name of the outcome
-variable that the weights are associated with.}
+\item{weightsList}{A \code{TwasWeights} collection or a list of weight
+vectors or matrices with one row per variant. When both sides name
+variants, each method uses the matching columns of \code{X}. Otherwise
+the variants must be in the same order and the counts must agree.}
 }
 \value{
-A named list of numeric vectors, where each vector is the predicted
-  outcome for the corresponding set of weights in \code{weightsList}. The
-  names of the list elements are derived from the names in \code{weightsList}
-  by replacing "_weights" with "_predicted".
+A list of matrices of predictions, one per set of weights. A
+  suffix of \code{_weights} or \code{Weights} becomes \code{_predicted}
+  or \code{Predicted}. When a method occurs more than once in a
+  \code{TwasWeights} collection, names include the corresponding row
+  number, e.g. \code{row2_ridge_predicted}.
 }
 \description{
-This function takes a matrix of predictors (\code{X}) and a list of TWAS
-(transcriptome-wide association studies) weights (\code{weightsList}), and
-calculates the predicted outcomes by multiplying \code{X} by each set of
-weights in \code{weightsList}. The names of the elements in the output list
-are derived from the names in \code{weightsList}, with "_weights" replaced by
-"_predicted".
+Predict outcomes using TWAS weights
 }
 \examples{
 data(multiTraitData)

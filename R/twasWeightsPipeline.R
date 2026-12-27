@@ -146,9 +146,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 # Unpack a MashPrior input into the internal twasWeightsPipeline arguments:
 # $priors -> list(full, folds): the full-data priors and each fold's, from
 # which each mr.mash group takes its own (.jointTwasGroupPriors())
-# $samplePartition -> the CV folds (an explicit `samplePartition` arg wins;
-# otherwise the partition the per-fold priors were computed on). NULL input
-# returns no priors, preserving the supplied samplePartition.
+# A partition supplied with per-fold priors must agree with the requested folds.
 # @noRd
 #' @importFrom checkmate assertClass
 .unpackMashPrior <- function(mashPrior, samplePartition = NULL) {
@@ -157,6 +155,9 @@ combineTwasWeights <- function(..., ldReference = NULL) {
     }
     assertClass(mashPrior, "MashPrior")
     cvFits <- cvFits(mashPrior)
+    if (!is.null(samplePartition) && !is.null(cvFits$samplePartition)) {
+        .cvCheckPartitions(list(samplePartition, cvFits$samplePartition))
+    }
     list(
         priors = list(full = fullFit(mashPrior), folds = cvFits$perFoldFits),
         samplePartition = samplePartition %||% cvFits$samplePartition
@@ -1476,7 +1477,8 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #' @param twasWeights Optional \code{\link{TwasWeights}} resume cache. For each
 #'   requested \code{(study, context, trait, method)} entry already present in
 #'   this collection, the cached entry is reused if its genotype scale
-#'   matches the current run. Other entries are refitted.
+#'   matches the current run. Cross-validation also requires matching
+#'   training data, settings and folds. Other entries are refitted.
 #'   Per-entry matching mirrors the \code{fineMappingResult} cache in
 #'   \code{\link{fineMappingPipeline}}. A joint method (\code{mvsusie},
 #'   \code{mr.mash}) fits a group of conditions together, so its group is
@@ -1656,7 +1658,8 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   stacks the other studies' fits, as MAGEPRO and LEOPARD combine
 #'   ancestries; those rows carry \code{jointStudies}.
 #' @param estimatePi If TRUE, estimate spike-and-slab sparsity from mr.ash
-#'   before BGLR / qgg spike-and-slab methods that consume it.
+#'   on the training samples for BayesB and BayesC. For nested CV,
+#'   supply a fixed pi or set this option to FALSE.
 #' @param h2Estimate,h2EstimateParam The heritability given, trait by trait,
 #'   to the methods that can start from one: the Bayesian alphabet
 #'   (\code{bayesA} to \code{bayesR}) and, on summary statistics, LDpred2
@@ -5332,6 +5335,7 @@ ensembleWeights <- function(
         predNames = keys,
         baseNames = str_remove(keys, "(_predicted|Predicted)$")
     )
+    .twasCheckIds(nm$baseNames, "method")
     data <- map(seq_along(preds), function(i) {
         .ensembleDatasetMatrix(preds[[i]], Y[[i]], nm, contextIndex, i)
     })
@@ -5536,13 +5540,16 @@ ensembleWeights <- function(
             "All cvResults must have the same method names in the same order."
         )
     }
+    traits <- colnames(predsD[[1L]])
     if (is.matrix(yRaw) || is.data.frame(yRaw)) {
         if (contextIndex > ncol(yRaw)) {
             abort(glue("contextIndex exceeds number of columns in Y[[{d}]]."))
         }
+        if (ncol(yRaw) > 1L) traits <- colnames(yRaw) %||% traits
         yRaw <- set_names(as.matrix(yRaw)[, contextIndex], rownames(yRaw))
     }
-    ids <- rownames(predsD[[1L]])
+    ids <- rownames(as.matrix(predsD[[1L]]))
+    .twasCheckIds(names(yRaw), "sample")
     ord <- seq_along(yRaw)
     if (!is.null(ids) && !is.null(names(yRaw))) {
         common <- intersect(ids, names(yRaw))
@@ -5558,24 +5565,24 @@ ensembleWeights <- function(
         ord <- match(common, ids)
         yRaw <- yRaw[match(common, names(yRaw))]
     }
-    aln <- list(predOrder = ord, nD = length(yRaw))
+    aln <- list(predOrder = ord, nD = length(yRaw), ids = ids, traits = traits)
     P <- .ensembleBuildPd(predsD, nm, aln, contextIndex, d)
     list(P = P, y = as.numeric(yRaw))
 }
 
 .ensembleBuildPd <- function(predsD, nm, aln, contextIndex, d) {
+    n <- if (is.null(aln$ids)) aln$nD else length(aln$ids)
     cols <- map(nm$predNames, function(key) {
-        p <- predsD[[key]]
-        p <- if (is.matrix(p)) {
-            p[aln$predOrder, contextIndex]
-        } else {
-            as.numeric(p)[aln$predOrder]
-        }
-        if (length(p) != aln$nD) {
+        p <- as.matrix(predsD[[key]])
+        rows <- .twasMatchIds(aln$ids, rownames(p), "sample")
+        traits <- .twasMatchIds(aln$traits, colnames(p), "trait")
+        if (nrow(p) != n || length(aln$predOrder) != aln$nD) {
             abort(glue("Prediction length for method '{key}' in dataset {d} ",
                        "does not match number of aligned samples."))
         }
-        as.numeric(p)
+        i <- if (is.null(rows)) aln$predOrder else rows[aln$predOrder]
+        j <- if (is.null(traits)) contextIndex else traits[contextIndex]
+        as.numeric(p[i, j])
     })
     matrix(list_c(cols), nrow = aln$nD, dimnames = list(NULL, nm$baseNames))
 }
@@ -5641,30 +5648,17 @@ ensembleWeights <- function(
         return(NULL)
     }
     keys <- str_c(names(zeta), "_weights")
-    matched <- is_in(keys, names(w))
+    .twasCheckIds(names(w), "method")
+    matched <- is_in(keys, names(w)[lengths(w) > 0L])
     if (!any(matched)) {
         warn("No matching weight keys found in twasWeightList.")
         return(NULL)
     }
+    missing <- keys[!matched & zeta > 0]
+    if (length(missing)) {
+        abort(glue("Missing ensemble weights: {str_flatten(missing, ', ')}."))
+    }
     .ensembleAccumulateWeights(w, keys, matched, zeta)
-}
-
-# `wMat` in the variant order `ids`, when both name their variants: adding
-# by position would add one variant's weight to another's. Weights on other
-# variants are refused; unnamed ones can only be taken in the order given.
-# @noRd
-.ensembleAlignWeights <- function(wMat, ids, key) {
-    own <- rownames(wMat)
-    if (is.null(ids) || is.null(own)) {
-        return(wMat)
-    }
-    if (anyDuplicated(own) > 0L || !setequal(own, ids)) {
-        abort(glue(
-            "ensembleWeights: the weights of '{key}' are on other variants ",
-            "than the first method's; give every method the same variants."
-        ))
-    }
-    wMat[ids, , drop = FALSE]
 }
 
 # Zeta-weighted sum of the matched weight matrices; univariate -> named vector.
@@ -5674,13 +5668,15 @@ ensembleWeights <- function(
     out <- matrix(0, nrow(first), ncol(first), dimnames = dimnames(first))
     for (i in which(matched)) {
         key <- wtKeys[i]
-        w <- .ensembleAlignWeights(
-            as.matrix(wtList[[key]]), rownames(first), key
-        )
+        w <- as.matrix(wtList[[key]])
+        rows <- .twasMatchIds(rownames(first), rownames(w), "variant")
+        cols <- .twasMatchIds(colnames(first), colnames(w), "trait")
         if (!identical(dim(w), dim(first))) {
-            warn(glue("Skipping '{key}' with inconsistent dimensions."))
-            next
+            warn(glue("Cannot combine '{key}' with inconsistent dimensions."))
+            return(NULL)
         }
+        if (!is.null(rows)) w <- w[rows, , drop = FALSE]
+        if (!is.null(cols)) w <- w[, cols, drop = FALSE]
         out <- out + zeta[i] * w
     }
     if (ncol(out) == 1L) return(set_names(as.numeric(out), rownames(out)))

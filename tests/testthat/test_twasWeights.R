@@ -695,38 +695,27 @@ test_that("twasWeightsCv: dataDrivenPriorMatricesCv is plumbed through", {
     colnames(Y) <- c("y1", "y2")
     rownames(Y) <- rownames(X)
 
-    captured_args <- list()
     local_mocked_bindings(
-        mrmashWeights = function(X, Y, ...) {
-            captured_args[[length(captured_args) + 1]] <<- list(...)
-            matrix(
-                0,
-                nrow = ncol(X),
-                ncol = ncol(Y),
-                dimnames = list(colnames(X), colnames(Y))
-            )
-        }
+        mrmashWeights = function(X, Y, dataDrivenPriorMatrices, ...) {
+            matrix(dataDrivenPriorMatrices[1], ncol(X), ncol(Y))
+        },
+        .package = "pecotmr"
     )
-    prior_cv <- list(matrix(1, 2, 2), matrix(2, 2, 2))
-    set.seed(42)
-    result <- twasWeightsCv(
-        X,
-        Y,
-        fold = 2,
-        weightMethods = list(mrmashWeights = list()),
-        dataDrivenPriorMatricesCv = prior_cv
-    )
-    # mrmashWeights mock should have been called and received the per-fold prior
-    # matrix under the camelCase name that actually binds mrmashWrapper's
-    # `dataDrivenPriorMatrices` argument (the snake_case form was a latent
-    # no-op).
-    expect_true(length(captured_args) >= 1)
-    expect_true(any(map_lgl(
-        captured_args,
-        function(a) {
-            "dataDrivenPriorMatrices" %in% names(a)
-        }
-    )))
+    labels <- rep(1:2, each = 10)
+    run <- function(folds, priors) {
+        cv <- twasWeightsCv(
+            X, Y, samplePartitions = data.frame(Sample = rownames(X), Fold = folds),
+            weightMethods = "mrmash", dataDrivenPriorMatricesCv = priors, verbose = 0
+        )
+        cv$prediction$mrmash_predicted[, 1]
+    }
+    priors <- list(diag(2), 2 * diag(2))
+    expected <- labels * rowSums(X)
+    expect_equal(run(labels, priors), expected)
+    expect_equal(run(factor(labels, levels = 2:1), priors), expected)
+    named <- set_names(rev(priors), c("B", "A"))
+    expect_equal(run(LETTERS[labels], named), expected)
+    expect_error(run(LETTERS[labels], priors), "Missing mr.mash prior")
 })
 
 # ===========================================================================
@@ -1750,20 +1739,6 @@ test_that("an unnamed genotype matrix is refused rather than given fake ids", {
     expect_equal(pecotmr:::.twasVariantIds(X), c("chr1:1:A:G", "chr1:2:C:T"))
 })
 
-test_that(".twasApplyRownames leaves weights alone when X has no colnames", {
-    weightsList <- list(a = matrix(1:4, nrow = 2L))
-    noNames <- matrix(0, nrow = 3L, ncol = 2L)
-    # Without variant names on X there is nothing to label the rows with.
-    expect_identical(
-        pecotmr:::.twasApplyRownames(weightsList, noNames),
-        weightsList
-    )
-    named <- noNames
-    colnames(named) <- c("v1", "v2")
-    out <- pecotmr:::.twasApplyRownames(weightsList, named)
-    expect_equal(rownames(out$a), c("v1", "v2"))
-})
-
 test_that(".twasBadColMsg names the offending column and its class", {
     expect_equal(
         as.character(pecotmr:::.twasBadColMsg(
@@ -1771,50 +1746,6 @@ test_that(".twasBadColMsg names the offending column and its class", {
             data.frame(study = 1:2)
         )),
         "'study' column must be character (got integer)"
-    )
-})
-
-test_that(".twasMethodRows keeps a per-outcome context vector", {
-    vids <- c("chr1:100:A:G", "chr1:200:C:T")
-    Y <- matrix(0, nrow = 4L, ncol = 2L, dimnames = list(NULL, c("y1", "y2")))
-    wMat <- matrix(
-        c(0.1, 0.2, 0.3, 0.4),
-        nrow = 2L,
-        dimnames = list(vids, c("y1", "y2"))
-    )
-    mkCtx <- function(contexts) {
-        list(
-            Y = Y,
-            trait = c("t1", "t2"),
-            context = contexts,
-            study = "s1",
-            fitRetention = "none",
-            standardized = TRUE,
-            dataType = "rnaseq"
-        )
-    }
-    # One context per outcome column: used as-is, not recycled.
-    perOutcome <- pecotmr:::.twasMethodRows(
-        "lasso_weights",
-        wMat,
-        vids,
-        mkCtx(c("cA", "cB"))
-    )
-    expect_length(perOutcome, 2L)
-    expect_equal(
-        map_chr(perOutcome, function(z) z$context),
-        c("cA", "cB")
-    )
-    # A single context is recycled across the outcomes instead.
-    recycled <- pecotmr:::.twasMethodRows(
-        "lasso_weights",
-        wMat,
-        vids,
-        mkCtx("cOnly")
-    )
-    expect_equal(
-        map_chr(recycled, function(z) z$context),
-        c("cOnly", "cOnly")
     )
 })
 
@@ -1953,6 +1884,12 @@ test_that(".twasFoldWeightsW reads a fold's weights, aligned to its X", {
         f("mvsusie_weights", 1L, Xtr, Ytr2, list(mvsusie = fw3)),
         matrix(c(7, 9, 1, 3), 2L, 2L, dimnames = list(c("a", "c"), NULL))
     )
+    expect_error(f("susie", 1L, unname(Xtr), Ytr, list(susie = fw)),
+                 "X needs variant names")
+    expect_error(f("mvsusie", 1L, Xtr, Ytr, list(mvsusie = fw3)),
+                 "Y needs outcome names")
+    bad <- fw3[, , c(1, 1)]
+    expect_error(f("mvsusie", 1L, Xtr, Ytr2, list(mvsusie = bad)), "unique")
     Ytr3 <- matrix(0, 3L, 1L, dimnames = list(NULL, "y3"))
     expect_error(
         f("mvsusie_weights", 1L, Xtr, Ytr3, list(mvsusie = fw3)),
@@ -3139,4 +3076,146 @@ test_that("a constant training outcome has no genetic score", {
         d$X, y, samplePartitions = sp, weightMethods = "ridge", verbose = 0
     )
     expect_equal(as.numeric(fit$prediction$ridge_predicted[sp$Fold == 1, ]), numeric(10))
+})
+
+test_that("predictions match variants within each cell, including repeated methods", {
+    X <- makeData(p = 4)$X
+    ids <- colnames(X)
+    tw <- TwasWeights(
+        studyName = rep("s", 2), context = rep("c", 2), trait = c("x", "y"),
+        method = rep("ridge", 2),
+        entry = list(
+            TwasWeightsRow(variantIds = ids, weights = 1:4),
+            TwasWeightsRow(variantIds = ids[c(3, 1)], weights = c(3, 1))
+        )
+    )
+    pred <- twasPredict(X[, 4:1], tw)
+    expect_named(pred, c("row1_ridge_predicted", "row2_ridge_predicted"))
+    expect_equal(pred[[1]], X %*% (1:4))
+    expect_equal(pred[[2]], X[, c(1, 3)] %*% c(1, 3))
+    w <- cbind(a = 1:4, b = 4:1)
+    rownames(w) <- ids
+    out <- twasPredict(as.data.frame(X[, 4:1]), list(a = w[, 1], b = w))
+    expect_equal(out$a, X %*% w[, 1])
+    expect_equal(out$b, X %*% w)
+    expect_equal(twasPredict(X, list(w))[[1]], out$b)
+    expect_error(twasPredict(X[, -1], tw), "variant names do not match")
+    expect_error(twasPredict(X[, c(1, 1, 3, 4)], tw), "unique")
+    expect_error(twasPredict(X, list(a = w[c(1, 1), ])), "unique")
+    expect_error(twasPredict(X, list(a = 1:2)), "variant weights")
+    expect_error(twasPredict(X, list(a = NULL)), "requires fitted weights")
+    expect_error(twasPredict(X, list(a = 1:4, a = 4:1)), "unique prediction")
+})
+
+test_that("learnTwasWeights aligns both axes of a joint fit before embedding", {
+    d <- makeData(p = 4, add_zero_var_col = TRUE)
+    Y <- cbind(d$Y, second = -d$Y[, 1])
+    M <- matrix(1:8, 4, dimnames = list(colnames(d$X)[1:4], colnames(Y)))
+    learn <- function(coef) {
+        learnTwasWeights(
+            d$X, Y, "mvsusie", "s", "c", "g",
+            fittedModels = list(mvsusie = list(coef = coef)), verbose = 0
+        )
+    }
+    fit <- learn(M[4:1, 2:1])
+    expect_length(fit, 1L)
+    expect_equal(weights(fit), rbind(M, "chr1:9900:A:G" = c(0, 0)))
+    expect_equal(weights(learn(unname(M))), weights(fit))
+    expect_error(
+        learnTwasWeights(
+            d$X, Y, "mvsusie", verbose = 0,
+            fittedModels = list(mvsusie = list(
+                coef = unname(M), pip = c(unknown = 0.3)
+            ))
+        ),
+        "one variant ID per weight row"
+    )
+    expect_error(learn(M[, 1, drop = FALSE]), "outcome names do not match")
+    expect_error(learn(unname(M[, 1, drop = FALSE])), "outcome weights")
+    expect_error(learn(M[, c(2, 2)]), "unique")
+    expect_error(learn(M[c(1, 1, 3, 4), ]), "unique")
+    expect_error(learn(M[-1, ]), "variant names do not match")
+})
+
+test_that("SuSiE variants follow the fit even if only the PIPs name them", {
+    d <- makeData(p = 4)
+    ids <- rev(colnames(d$X))
+    sf <- makeFakeSusieFit(4, 1)
+    sf$mu[1, ] <- 4 * (1:4)
+    names(sf$pip) <- ids
+    learn <- function(fit) {
+        weights(learnTwasWeights(
+            d$X, d$Y, "susie", fittedModels = list(susie = fit), verbose = 0
+        ))
+    }
+    expect_equal(learn(sf), set_names(4:1, rev(ids)))
+    colnames(sf$alpha) <- ids
+    expect_equal(learn(sf), set_names(4:1, rev(ids)))
+    colnames(sf$alpha)[1] <- "unknown"
+    expect_error(learn(sf), "variant names do not match")
+})
+
+test_that("CV rejects a full-sample mr.mash fit and duplicate methods", {
+    d <- makeData()
+    cv <- function(methods) twasWeightsCv(d$X, d$Y, 3, weightMethods = methods)
+    expect_error(cv(list(mrmashWeights = list(mrmashFit = list()))), "mrmashFit")
+    expect_error(cv(c("ridge", "ridge_weights")), "each method once")
+    expect_error(cv(list(lassoWeights = list(), lasso_weights = list())), "each method once")
+})
+
+test_that("malformed weight matrices cannot recycle into other outcomes", {
+    d <- makeData(p = 4)
+    local_mocked_bindings(
+        lassoWeights = function(X, y, ...) matrix(1, 4, 2),
+        enetWeights = function(X, y, ...) 1:2,
+        mrmashWeights = function(X, Y, ...) 1:4
+    )
+    expect_error(learnTwasWeights(d$X, d$Y, "lasso"), "one weight per variant")
+    expect_error(learnTwasWeights(d$X, d$Y, "enet"), "variant weights")
+    expect_error(learnTwasWeights(d$X, d$Y, "mrmash"), "variants by outcomes")
+})
+
+test_that("constant outcomes still check the method and honour its retention", {
+    d <- makeData(n = 30, p = 6)
+    fit <- function(method) {
+        learnTwasWeights(d$X, rep(4, 30), method, "s", "c", "g", fitRetention = "slim")
+    }
+    expect_error(fit(list(lassoWeights = list(backend = "bad"))), "backend")
+    expect_error(fit(list(enetWeights = list(alpha = -1))), "alpha")
+    expect_error(fit(list(ridgeWeights = list(nfold = 5))), "nfolds")
+    expect_error(fit(list(mrashWeights = list(updateOrder = "bad"))), "updateOrder")
+    expect_error(estimateSparsity(fit("mrash")), "mr.ash fit object")
+    methods <- list(
+        ncvreg = "scad", L0Learn = "l0learn",
+        grpreg = list(lassoWeights = list(backend = "grpreg")),
+        abess = list(l0learnWeights = list(backend = "abess"))
+    )
+    for (pkg in names(methods)) {
+        if (requireNamespace(pkg, quietly = TRUE)) {
+            expect_equal(as.numeric(weights(fit(methods[[pkg]]))), numeric(6))
+        }
+    }
+    tw <- fit(list(ridgeWeights = list(fitRetention = "none")))
+    expect_null(methodFits(tw, "s", "c", "g", "ridge"))
+})
+
+test_that("univariate fits check variation on the observed samples", {
+    d <- makeData(n = 30, p = 6)
+    y <- d$Y[, 1]
+    y[21:30] <- NA_real_
+    X <- d$X
+    X[1:20, ] <- 0
+    fit <- learnTwasWeights(X, y, "lasso", "s", "c", "g", fitRetention = "slim")
+    expect_equal(as.numeric(.weightsByMethod(fit, "lasso")), numeric(6))
+    expect_equal(methodFits(fit, "s", "c", "g", "lasso")$intercept, mean(y[1:20]))
+    sp <- data.frame(Sample = rownames(X), Fold = rep(1:3, 10))
+    cv <- twasWeightsCv(X, y, samplePartitions = sp, weightMethods = "lasso", verbose = 0)
+    expect_equal(as.numeric(cv$prediction$lasso_predicted), numeric(30))
+
+    X[, 1] <- d$X[, 1]
+    expect_error(learnTwasWeights(X, y, "lasso"), "glmnet needs at least two varying")
+    y[] <- NA_real_
+    expect_error(learnTwasWeights(X, y, "ridge"), "at least two observed")
+    y[1] <- 2
+    expect_error(learnTwasWeights(X, y, "ridge"), "at least two observed")
 })

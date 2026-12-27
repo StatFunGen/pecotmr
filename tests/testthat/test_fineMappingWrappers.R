@@ -1175,6 +1175,24 @@ test_that("buildTopLoci fullFit: within_cs_pip and wide per-CS matrices", {
     expect_equal(tl$posterior_sd, tl1$posterior_sd)
     expect_equal(tl$cs_effect_cs1, tl1$cs_effect_cs1)
 
+    # A joint summary reports the shared posterior and evidence. Effects
+    # and their scales are specific to a condition.
+    for (allCs in c(FALSE, TRUE)) {
+        joint <- buildTopLoci(
+            multi, cst, variantNames = vn, method = "mvsusie",
+            credibleSetParam = CredibleSetParam(
+                perCsColumns = "full", includeAllCs = allCs
+            )
+        )
+        lab <- if (allCs) "L1" else "cs1"
+        expect_equal(joint$pip, fit$pip)
+        expect_equal(joint[[paste0("within_cs_pip_", lab)]], alpha[1, ])
+        expect_equal(joint[[paste0("cs_logbf_", lab)]], lbf[1, ])
+        expect_false(any(startsWith(names(joint), "cs_effect_")))
+        expect_true(all(is.na(joint$posterior_mean)))
+        expect_true(all(is.na(joint$posterior_sd)))
+    }
+
     # The last column is the null, not a variant. Keep its probability mass.
     null <- fit
     null$null_index <- P + 1L

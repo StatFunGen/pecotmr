@@ -5738,3 +5738,38 @@ test_that("a joint group's heritability is each condition's own fit", {
     )
     expect_equal(h2, pmin(pmax(own, 0.001), 0.99))
 })
+
+test_that("BayesB and BayesC estimate pi on each training fold", {
+    set.seed(4)
+    g <- .je_ensGroup(nCond = 1L)
+    X <- .jgX(g)
+    X[] <- rnorm(length(X))
+    y <- .jgY(g)
+    folds <- data.frame(Sample = rownames(X), Fold = rep(1:3, length.out = nrow(X)))
+    pipe <- new("TwasJointPipeline", config = list(
+        crossValidationParam = CrossValidationParam(
+            folds = 3, samplePartition = folds, fitFullData = FALSE
+        ),
+        estimatePi = TRUE, verbose = 0
+    ))
+    fit <- function(X, y, pi, ...) rep(pi, ncol(X))
+    local_mocked_bindings(
+        mrashWeights = function(X, y, ...) {
+            w <- numeric(ncol(X))
+            attr(w, "fit") <- list(pi = stats::plogis(mean(y)))
+            w
+        },
+        bayesBWeights = fit, bayesCWeights = fit, .package = "pecotmr"
+    )
+    held <- folds$Fold == 1
+    for (token in c("bayesB", "bayesC")) {
+        predictHeld <- function(Y) {
+            group <- new("IndividualJointGroup", conditions = .jgConditions(g), X = X, Y = Y)
+            row <- pecotmr:::fitJointGroup(group, pipe, token, list())[[1]]
+            cvResult(row)$predictions[rownames(X)[held]]
+        }
+        expected <- rowSums(X)[held] * (1 - stats::plogis(mean(y[!held, ])))
+        expect_equal(predictHeld(y), expected)
+        expect_equal(predictHeld(y + 100 * held), expected)
+    }
+})

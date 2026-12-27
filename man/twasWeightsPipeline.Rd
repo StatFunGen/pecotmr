@@ -297,7 +297,8 @@ with its row's cross-validation, in rows that keep the fit's
 \item{twasWeights}{Optional \code{\link{TwasWeights}} resume cache. For each
 requested \code{(study, context, trait, method)} entry already present in
 this collection, the cached entry is reused if its genotype scale
-matches the current run. Other entries are refitted.
+matches the current run. Cross-validation also requires matching
+training data, settings and folds. Other entries are refitted.
 Per-entry matching mirrors the \code{fineMappingResult} cache in
 \code{\link{fineMappingPipeline}}. A joint method (\code{mvsusie},
 \code{mr.mash}) fits a group of conditions together, so its group is
@@ -346,7 +347,8 @@ stacks the other studies' fits, as MAGEPRO and LEOPARD combine
 ancestries; those rows carry \code{jointStudies}.}
 
 \item{estimatePi}{If TRUE, estimate spike-and-slab sparsity from mr.ash
-before BGLR / qgg spike-and-slab methods that consume it.}
+on the training samples for BayesB and BayesC. For nested CV,
+supply a fixed pi or set this option to FALSE.}
 
 \item{h2Estimate, h2EstimateParam}{The heritability given, trait by trait,
 to the methods that can start from one: the Bayesian alphabet
