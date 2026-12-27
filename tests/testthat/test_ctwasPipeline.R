@@ -5695,7 +5695,7 @@ test_that(".ctwasRenormalizeSusieWeights skips fits it cannot slice", {
     expect_null(run(list(alpha = alpha, X_column_scale_factors = c(1, 1))))
     # Absent scale factors are all 1s: a stored fit drops them when they are.
     expect_equal(run(list(alpha = alpha, mu = mu)), c(0.8, 1.2))
-    # susieInf / susieAsh carry an infinitesimal term that alpha and mu alone
+    # susieInf carries an infinitesimal term that alpha and mu alone
     # cannot reproduce, so those fits take the plain subset path instead.
     expect_null(run(c(good, list(theta = 1))))
     expect_null(run(c(good, list(omega_weights = 1))))

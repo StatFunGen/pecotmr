@@ -52,10 +52,14 @@ Otherwise it is estimated as sparsevb would, by
 perfect LD give it, and dropping exact copies of a column leaves its
 lasso fit unchanged.
 
-Two behaviours of sparsevb 0.1.1 are left as they are. With
-\code{intercept = TRUE}, the \code{intercept} it returns is the ridge
-estimate it started from, not the fitted one; the weights do not use it.
-With the Gaussian slab, the log-odds of inclusion carry an extra 0.5 that
+A linear fit includes an unpenalized intercept by default. The wrapper
+centers the predictors and response on the training rows, fits the slopes
+and recovers the intercept from those means. A constant response gives
+zero weights and, if requested, an intercept-only record. With
+\code{SparsevbOptions(intercept = FALSE)} or a logistic fit, the wrapper
+passes the data to the engine as supplied.
+
+With the Gaussian slab, sparsevb 0.1.1's log-odds carry an extra 0.5 that
 the update it implements (Carbonetto and Stephens 2012) does not have.
 }
 \examples{

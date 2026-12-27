@@ -67,28 +67,6 @@ lbfToAlpha <- function(lbf) {
     matrix(alphaMatrix, ncol = 1, dimnames = list(NULL, colnames(lbf)))
 }
 
-formatPipColumn <- function(method) {
-    str_c("pip_", method)
-}
-
-resolvePipColumn <- function(topLoci, method = NULL) {
-    if (is.null(topLoci) || nrow(topLoci) == 0) {
-        return(NULL)
-    }
-    if (!is.null(method)) {
-        pipCol <- formatPipColumn(method)
-        if (is_in(pipCol, names(topLoci))) return(pipCol)
-    }
-    if (is_in("pip", names(topLoci))) {
-        return("pip")
-    }
-    pipCols <- names(topLoci)[str_detect(names(topLoci), "^pip_")]
-    if (length(pipCols) == 1) {
-        return(pipCols)
-    }
-    NULL
-}
-
 formatCsColumn <- function(coverage, method) {
     pct <- as.numeric(coverage) * 100
     if (is.na(pct)) {
@@ -106,31 +84,6 @@ formatCsColumn <- function(coverage, method) {
     str_c("CS_", label, "_", method)
 }
 
-.translateLegacyCsColumnName <- function(coverage) {
-    if (is.null(coverage)) {
-        return(NULL)
-    }
-    map_chr(coverage, .translateOneLegacyCsColumn)
-}
-
-# The legacy per-method `pip_susie` column is the plain `pip` column unless
-# the table already carries one.
-# @noRd
-.translateLegacyTopLociNames <- function(nms) {
-    translated <- .translateLegacyCsColumnName(nms)
-    if (is_in("pip", translated)) {
-        return(translated)
-    }
-    if_else(translated == "pip_susie", "pip", translated)
-}
-
-.translateLegacyTopLociCsColumns <- function(topLoci) {
-    if (!is.data.frame(topLoci)) {
-        return(topLoci)
-    }
-    `names<-`(topLoci, .translateLegacyTopLociNames(names(topLoci)))
-}
-
 # Translate a camelCase pecotmr method identifier (e.g. "susieInfRss") into the
 # snake_case form (e.g. "susie_inf_rss") used in the documented top_loci schema.
 # Single-word identifiers (e.g. "susie", "mvsusie", "fsusie") pass through.
@@ -140,23 +93,14 @@ formatCsColumn <- function(coverage, method) {
     }
     lookup <- c(
         susieInf = "susie_inf",
-        susieAsh = "susie_ash",
-        mvsusieInf = "mvsusie_inf",
-        mvsusieAsh = "mvsusie_ash",
         susieRss = "susie_rss",
-        susieInfRss = "susie_inf_rss",
-        susieAshRss = "susie_ash_rss",
-        singleEffect = "single_effect",
-        bayesianConditionalRegression = "bayesian_conditional_regression"
+        susieInfRss = "susie_inf_rss"
     )
     map_chr(method, .camelToSnakeOne, lookup = lookup)
 }
 
-# The S3 classes a fit is post-processed under. mvsusieInf and mvsusieAsh
-# fits are mvsusie fits too; an mvSuSiE-RSS fit ("mvsusieRss",
-# "mvsusieInfRss", "mvsusieAshRss") is tagged "mvsusieRss", as every
-# susie_rss fit is "susieRss", for the purity its LD factor reads
-# (.csTableSusie()).
+# Tag RSS fits for the LD-factor purity calculation in .csTableSusie().
+# An mvSuSiE-RSS fit also dispatches as an mvSuSiE fit.
 .setFinemappingFitClass <- function(fit, method) {
     if (is.null(fit)) {
         return(NULL)
@@ -166,15 +110,9 @@ formatCsColumn <- function(coverage, method) {
         susie = "susie",
         susieInf = "susieInf",
         susieRss = "susieRss",
-        singleEffect = "susieRss",
-        bayesianConditionalRegression = "susieRss",
         fsusie = "susiF",
         mvsusie = "mvsusie",
-        mvsusieInf = c("mvsusieInf", "mvsusie"),
         mvsusieRss = c("mvsusieRss", "mvsusie"),
-        mvsusieInfRss = c("mvsusieRss", "mvsusieInf", "mvsusie"),
-        mvsusieAsh = c("mvsusieAsh", "mvsusie"),
-        mvsusieAshRss = c("mvsusieRss", "mvsusieAsh", "mvsusie"),
         NULL
     )
     if (is.null(methodClass)) {
@@ -183,23 +121,11 @@ formatCsColumn <- function(coverage, method) {
     `class<-`(fit, unique(c(methodClass, class(fit))))
 }
 
-# Build the argument list for a SuSiE / SuSiE-ash fit initialised from a
-# prior SuSiE-inf fit. `unmappableEffects` controls which branch the
-# downstream fit takes: "none" yields the standard SuSiE-inf-initialised
-# SuSiE; "ash" yields SuSiE-ash with the SuSiE-inf warm start.
-prepareSusieFromInfArgs <- function(
-    args,
-    susieInfFit,
-    refineDefault = NULL,
-    unmappableEffects = c("none", "ash")
-) {
-    unmappableEffects <- arg_match(unmappableEffects)
+# Initialise SuSiE from a SuSiE-inf fit.
+prepareSusieFromInfArgs <- function(args, susieInfFit) {
     L <- args[["L"]] %||% length(susieInfFit$V)
     missingDefaults <- compact(list(
-        refine = if (is.null(args[["refine"]])) refineDefault,
-        convergence_method = if (unmappableEffects == "ash") {
-            args[["convergence_method"]] %||% "pip"
-        },
+        refine = if (is.null(args[["refine"]])) TRUE,
         # Clamped, not passed through raw: a caller's L_greedy above the
         # number of inf effects would ask susie for effects it cannot warm-
         # start.
@@ -209,78 +135,11 @@ prepareSusieFromInfArgs <- function(
     ))
     list_assign(
         args,
-        unmappable_effects = unmappableEffects,
+        unmappable_effects = "none",
         model_init = susieInfFit,
         !!!missingDefaults
     )
 }
-
-# Merge one stage's overrides onto the shared defaults of a two-stage SuSiE
-# chain. Either may arrive as a constructor result or as the empty list that
-# means "no options", so each is taken down to a plain list first: list_modify
-# works on lists, not on the S4 SimpleList a constructor returns.
-# @noRd
-.fmChainStageArgs <- function(shared, stage) {
-    stageSettings <- compact(as.list(stage))
-    list_modify(as.list(shared), !!!stageSettings)
-}
-
-# The three argument bundles of a two-stage chain, each checked against the
-# engine it reaches. `susie` and `susieInf` forward to the same two susieR
-# entry points, so all three accept the same names and SusieOptions() names them
-# in the error whichever bundle was at fault.
-#
-# The bundles default to list() rather than to SusieOptions(): a formal cannot
-# default to a call on its own name -- `SusieOptions = SusieOptions()` is a
-# recursive default argument reference and errors when forced. An empty list
-# already means "no options" to .assertMethodOptions, so nothing is lost but the
-# self-documenting signature.
-# @noRd
-.fmAssertChainArgs <- function(args, SusieInfOptions, SusieOptions) {
-    .assertMethodOptions(args, "SusieOptions", "args")
-    .assertMethodOptions(SusieInfOptions, "SusieInfOptions", "SusieInfOptions")
-    .assertMethodOptions(SusieOptions, "SusieOptions", "SusieOptions")
-    invisible(NULL)
-}
-
-#' @noRd
-fitSusieInfThenSusie <- function(
-    X,
-    y,
-    args = list(),
-    SusieInfOptions = list(),
-    SusieOptions = list(),
-    fittedModels = NULL
-) {
-    .fmAssertChainArgs(args, SusieInfOptions, SusieOptions)
-    # Two-stage chain built from the shared per-token fitter (.fmFitSusieIndiv),
-    # so the susieInf fit arguments and the susieInf -> susie initialisation
-    # live in one place rather than being duplicated here and in the pipeline.
-    cached <- fittedModels %||% list()
-    susieInfFit <- if (is.null(cached[["susieInf"]])) {
-        .fmFitSusieIndiv(
-            X,
-            y,
-            "susieInf",
-            userArgs = .fmChainStageArgs(args, SusieInfOptions)
-        )
-    } else {
-        .setFinemappingFitClass(cached[["susieInf"]], "susieInf")
-    }
-    susieFit <- if (is.null(cached[["susie"]])) {
-        .fmFitSusieIndiv(
-            X,
-            y,
-            "susie",
-            chainFromInf = susieInfFit,
-            userArgs = .fmChainStageArgs(args, SusieOptions)
-        )
-    } else {
-        .setFinemappingFitClass(cached[["susie"]], "susie")
-    }
-    list(susie = susieFit, susieInf = susieInfFit)
-}
-
 
 #' Post-process Fine-mapping Fits
 #'
@@ -313,9 +172,9 @@ fitSusieInfThenSusie <- function(
 #'   element). Default \code{NULL}.
 #' @param region Optional \code{GRanges}: the window the fits cover, recorded
 #'   on the result. Default \code{NULL}.
-#' @param priorEffTol Numeric (length 1). Effects whose prior variance
-#'   \code{V} is at or below this tolerance are dropped as unconverged before
-#'   the credible sets are read. Default \code{1e-9}.
+#' @param priorEffTol Prior variance threshold for trimming effects in
+#'   \code{"slim"} fits (default \code{1e-9}). Trimming preserves the
+#'   coefficients used for TWAS.
 #' @param csInput One of \code{"X"}, \code{"Xcorr"}, \code{"fsusie"}: how
 #'   credible-set purity is computed from \code{dataX}. \code{NULL} (default)
 #'   lets each method pick its own -- \code{"Xcorr"} for the RSS methods,
@@ -674,12 +533,13 @@ postprocessFinemappingFit.susiF <- function(
     if (!isTRUE(trim)) {
         return(fit)
     }
-    trimFinemappingFit(
-        fit,
-        selectEffects(fit, priorEffTol),
-        method,
-        csTables
-    )
+    idx <- selectEffects(fit, priorEffTol)
+    # Univariate weights are reconstructed from the retained effects.
+    mu <- fit[["mu"]]
+    if (is.matrix(mu) && length(idx) < nrow(mu)) {
+        idx <- sort(union(idx, which(rowSums(mu != 0) > 0)))
+    }
+    trimFinemappingFit(fit, idx, method, csTables)
 }
 
 # Credible-set tables for the fit at the requested coverages.
@@ -734,8 +594,7 @@ postprocessFinemappingFit.susiF <- function(
     )
 }
 
-# Assemble the wrapper-facing result: PIP-filtered top_loci (legacy behaviour
-# for non-S4 callers) + the entry + optional sumstats/sampleNames/context.
+# Report loci above the PIP cutoff alongside the full fine-mapping row.
 .ppAssembleRes <- function(
     topLociFull,
     fmEntry,
@@ -767,7 +626,7 @@ postprocessFinemappingFit.susiF <- function(
         compact(list(
             sumstats = sumstats,
             sampleNames = .sampleNamesFromDataY(dataY),
-            contextNames = if (is_in(method, .fmMvsusieTokens())) {
+            contextNames = if (identical(method, "mvsusie")) {
                 fit$outcome_names
             },
             otherQuantities = otherQuantities
@@ -1981,23 +1840,19 @@ buildTopLoci <- function(
     replace(as.numeric(sf), !is.finite(sf) | sf == 0, 1)
 }
 
-# susieInf / susieAsh carry an infinitesimal effect alongside the sparse one,
-# and `coef.susie()` adds it in. Dropping it would silently change what the
-# posterior effect means for those two methods. mvsusieInf's is variants x
-# conditions, read at the condition's column as mu is.
+# `coef.susie()` includes the infinitesimal term in a SuSiE-inf fit.
 # @noRd
-.btlInfinitesimal <- function(fit, nV, conditionIdx = NULL) {
-    raw <- fit[["theta"]]
-    theta <- if (is.matrix(raw) && !is.null(conditionIdx)) {
-        raw[, conditionIdx]
-    } else {
-        raw
-    }
+.btlInfinitesimal <- function(fit, nV) {
+    theta <- fit[["theta"]]
     if (is.null(theta) || !is.numeric(theta) || length(theta) != nV) {
         return(rep(0, nV))
     }
     replace(as.numeric(theta), !is.finite(theta), 0)
 }
+
+# mvSuSiE stores the per-condition second moments in mu2_diag.
+# SuSiE and trimmed fits use mu2.
+.fmSecondMoment <- function(fit) fit[["mu2"]] %||% fit[["mu2_diag"]]
 
 # Per-variant posterior mean/SD (from alpha, mu, mu2) and the strongest
 # single-effect log Bayes factor. A conditionIdx slices 3-D mvsusie mu/mu2.
@@ -2014,9 +1869,9 @@ buildTopLoci <- function(
 .btlPosterior <- function(fit, conditionIdx, nV) {
     alpha <- as.matrix(fit$alpha)
     mu <- .fmSliceCond(fit$mu, conditionIdx)
-    mu2 <- .fmSliceCond(fit$mu2, conditionIdx)
+    mu2 <- .fmSliceCond(.fmSecondMoment(fit), conditionIdx)
     scaleFactors <- .fitScaleFactors(fit, nV)
-    infinitesimal <- .btlInfinitesimal(fit, nV, conditionIdx)
+    infinitesimal <- .btlInfinitesimal(fit, nV)
     slotWeights <- .fitSlotWeights(fit, nrow(alpha))
     meanStd <- if (!is.null(mu) && all(dim(alpha) == dim(mu))) {
         colSums(slotWeights * alpha * mu) + infinitesimal
@@ -2289,7 +2144,7 @@ buildTopLoci <- function(
 # @noRd
 .btlUnivariateClfsr <- function(fit) {
     mu <- fit$mu
-    mu2 <- fit$mu2
+    mu2 <- fit[["mu2"]]
     if (is.null(mu) || is.null(mu2)) {
         return(NULL)
     }
@@ -2526,7 +2381,7 @@ buildTopLoci <- function(
 trimFinemappingFit <- function(fit, effectIdx, method, csTables) {
     common <- .trimBaseFit(fit, effectIdx, csTables) |>
         .trimAddCommon(fit, effectIdx)
-    trimmed <- if (is_in(method, .fmMvsusieTokens())) {
+    trimmed <- if (is_in(method, c("mvsusie", "mvsusieRss"))) {
         .trimAddMvsusie(common, fit, effectIdx)
     } else {
         common
@@ -2578,16 +2433,18 @@ trimFinemappingFit <- function(fit, effectIdx, method, csTables) {
 # effects (which coef.susie() and the posterior summaries read), theta,
 # omega_weights.
 .trimAddCommon <- function(trimmed, fit, effectIdx) {
-    commonFields <- compact(list(
+    # A zero-row mu is valid when all the weight comes from theta.
+    commonFields <- list(
         X_column_scale_factors = .storedScaleFactors(
             fit[["X_column_scale_factors"]]
         ),
-        mu = .trimEffectSlice(fit$mu, effectIdx),
-        mu2 = .trimEffectSlice(fit$mu2, effectIdx),
+        mu = .trimEffectSlice(fit[["mu"]], effectIdx),
+        mu2 = .trimEffectSlice(.fmSecondMoment(fit), effectIdx),
         slot_weights = fit[["slot_weights"]][effectIdx],
         theta = fit$theta,
         omega_weights = fit$omega_weights
-    ))
+    ) |>
+        discard(is.null)
     withCommon <- list_assign(trimmed, !!!commonFields)
     .trimAddScalars(withCommon, fit)
 }
@@ -2670,6 +2527,12 @@ trimFinemappingFit <- function(fit, effectIdx, method, csTables) {
     } else {
         fit
     }
+    if (is.null(fit[["coef"]]) && !is.null(fit[["fitted_wc"]])) {
+        populated <- list_assign(
+            populated,
+            coef = fsusieWeights(fsusieFit = fit)
+        )
+    }
     keep <- intersect(
         c(
             "coef",
@@ -2690,9 +2553,7 @@ trimFinemappingFit <- function(fit, effectIdx, method, csTables) {
 # array (re-summarizing the stored fit reads it per condition); the kept
 # effects' evidence per condition, which credibleSetSummary() and
 # sharingPatterns() read -- the per-effect lfsr, the per-condition log Bayes
-# factors and the per-(variant, condition) ones they weight; and for
-# mvsusieInf the unmappable effects' covariance (tau2). Their posterior mean
-# (theta), which the coefficients include, is a common slot. mu2_diag has no
+# factors and the per-(variant, condition) ones they weight. mu2_diag has no
 # reader once topLoci is built, so it is not stored.
 # @noRd
 .trimAddMvsusie <- function(trimmed, fit, effectIdx) {
@@ -2709,8 +2570,7 @@ trimFinemappingFit <- function(fit, effectIdx, method, csTables) {
         lbf_variable_outcome = .trimEffectArray(
             fit[["lbf_variable_outcome"]],
             effectIdx
-        ),
-        tau2 = fit$tau2
+        )
     ))
     list_assign(trimmed, !!!mvFields)
 }
@@ -2764,8 +2624,8 @@ trimFinemappingFit <- function(fit, effectIdx, method, csTables) {
 # it kept, so the sets point at their rows by the `cs_idx` attribute, their
 # L<k> names numbering the effects before trimming. Variable names are
 # dropped: every condition has the fit's variables, and alpha's names and
-# the Bayes factors' may differ in form. `lbf` is given, empty, so that an
-# older susieR's `fit$lbf` does not prefix-match the Bayes factors. NULL for
+# the Bayes factors' may differ in form. Supply both shorter field names
+# so susieR cannot partially match lbf_variable_outcome. NULL for
 # a fit without them, of one condition, or holding none of the sets'
 # effects.
 # @noRd
@@ -2790,6 +2650,7 @@ trimFinemappingFit <- function(fit, effectIdx, method, csTables) {
         list(
             alpha = unname(alpha),
             lbf = rep(NA_real_, nrow(alpha)),
+            lbf_variable = NULL,
             lbf_variable_outcome = `dimnames<-`(
                 lbf,
                 list(NULL, NULL, .fitConditionNames(fit, dim(lbf)[[3L]]))
@@ -3222,8 +3083,7 @@ fitMvsusie <- function(
 # `fit` with an effect of 0 at each (variant, condition) pair with no data
 # (`lacked`, variants x conditions), where mvsusieR puts its prior's
 # prediction from the conditions with data: posterior mean and second moment
-# 0 -- for the sparse effects and, in an mvsusieInf fit, the unmappable
-# effects (theta) -- and no lfsr, the sign of an effect of 0 being undefined.
+# 0 and no lfsr, the sign of an effect of 0 being undefined.
 # @noRd
 .mvsusieZeroLackedFit <- function(fit, lacked) {
     mu <- fit$mu
@@ -3235,7 +3095,6 @@ fitMvsusie <- function(
         mu = replace(mu, mask, 0),
         mu2_diag = .mvsusieMaskField(fit$mu2_diag, mask, 0),
         conditional_lfsr = .mvsusieMaskField(fit$conditional_lfsr, mask, NA),
-        theta = .mvsusieMaskField(fit$theta, lacked, 0),
         lfsr = .mvsusieMaskField(fit$lfsr, lacked, NA)
     ))
     list_assign(fit, !!!zeroed)
@@ -3253,9 +3112,7 @@ fitMvsusie <- function(
 
 #' Fit mvSuSiE-RSS on summary-statistic (Z, R, N) data
 #'
-#' Wrapper around \code{mvsusieR::mvsusie_rss}. The underlying function was
-#' renamed from \code{mvsusieRss} to \code{mvsusie_rss} upstream; this wrapper
-#' insulates pecotmr from that naming.
+#' Wrapper around \code{mvsusieR::mvsusie_rss}.
 #'
 #' @param Z Numeric matrix of Z-scores (variants x conditions).
 #' @param R Variant-by-variant LD correlation matrix, or a list of one per
@@ -3269,12 +3126,9 @@ fitMvsusie <- function(
 #' @param coverage Credible set coverage (default 0.95).
 #' @inheritParams fitMvsusie
 #' @param methodArgs Options forwarded to \code{mvsusieR::mvsusie_rss},
-#'   built with \code{\link{MvsusieRssOptions}} --- the RSS entry point has
-#'   its own constructor, since it is a different function from
-#'   \code{mvsusie} with different arguments --- or, for the unmappable
-#'   effects model, \code{\link{MvsusieInfRssOptions}}. As in
+#'   built with \code{\link{MvsusieRssOptions}}. As in
 #'   \code{\link{fitMvsusie}}, the fit runs with \code{verbose = FALSE}
-#'   unless they set it.
+#'   unless the options set it.
 #' @param X Instead of \code{R}, a factor of the LD matrix: a samples x
 #'   variants matrix, such as a reference panel's genotypes, whose columns
 #'   \code{mvsusieR::mvsusie_rss} centres (when they are not already) and
@@ -3690,7 +3544,11 @@ fitFsusie <- function(
 # Drop-intercept TWAS coefficient weights from a fitted SuSiE(-RSS) model
 # (zero the intercept, then coef.susie without the intercept row).
 # @noRd
-.susieCoefWeights <- function(fit) {
+.susieCoefWeights <- function(fit, requiredFields) {
+    missing <- requiredFields[map_lgl(fit[requiredFields], is.null)]
+    if (length(missing)) {
+        abort(str_c("SuSiE fit lacks required fields: ", str_flatten(missing, ", ")))
+    }
     coef.susie(list_assign(
         fit,
         intercept = 0,
@@ -3698,15 +3556,14 @@ fitFsusie <- function(
     ))[-1]
 }
 
-# Shared helper for susie/susieAsh/susieInf weight extraction: the
+# Shared helper for susie/susieInf weight extraction: the
 # drop-intercept coefficients of an EXISTING fit. These never fine-map, so a
 # NULL `fit` is an error naming the run that would produce one.
 # @param fit A susie fit object.
 # @param X Genotype matrix, or NULL; when given, its column count is checked
 #   against the fit's variants.
-# @param requiredFields Fields the fit must carry for weights to be extracted;
-#   the weights are all zero when any is missing.
-# @param token SuSiE-family token ("susie" / "susieInf" / "susieAsh") the
+# @param requiredFields Coefficient fields required by the requested model.
+# @param token SuSiE-family token ("susie" / "susieInf") the
 #   error names.
 # @param fitRetention "none" returns the weights alone; otherwise the fit rides
 #   along as their "fit" attribute.
@@ -3742,11 +3599,7 @@ fitFsusie <- function(
             )
         ))
     }
-    weights <- if (all(is_in(requiredFields, names(fit)))) {
-        .susieCoefWeights(fit)
-    } else {
-        rep(0, length(fit$pip))
-    }
+    weights <- .susieCoefWeights(fit, requiredFields)
     if (identical(fitRetention, "none")) {
         return(weights)
     }
@@ -3769,7 +3622,7 @@ fitFsusie <- function(
 #'
 #' @param X Optional genotype matrix; when supplied it is only used to
 #'   check that the fit covers the same number of variants.
-#' @param y Unused; retained for signature compatibility.
+#' @param y Unused. The weight-method interface supplies the response.
 #' @param serFit Optional fitted SER object.
 #' @param fitRetention How much of the fit is kept on the returned weights:
 #'   \code{"none"} attaches nothing, \code{"slim"} and \code{"full"} attach
@@ -3803,11 +3656,10 @@ serWeights <- function(
 #' Compute SuSiE TWAS weights
 #'
 #' Extracts coefficients from an existing SuSiE fit.
-#' from `X` and `y` before extracting weights.
 #'
 #' @param X Optional genotype matrix; when supplied it is only used to
 #'   check that the fit covers the same number of variants.
-#' @param y Unused; retained for signature compatibility.
+#' @param y Unused. The weight-method interface supplies the response.
 #' @param susieFit Optional fitted SuSiE object.
 #' @param fitRetention How much of the fit is kept on the returned weights:
 #'   \code{"none"} attaches nothing, \code{"slim"} and \code{"full"} attach
@@ -3838,45 +3690,6 @@ susieWeights <- function(
     )
 }
 
-#' Compute SuSiE-ASH TWAS weights
-#'
-#' Extracts coefficients from an existing SuSiE-ASH fit
-#' (`susieR::susie()` with `unmappable_effects = "ash"`), as
-#' \code{\link{fineMappingPipeline}} makes it; it fits nothing itself.
-#'
-#' @param X Optional genotype matrix; when supplied it is only used to
-#'   check that the fit covers the same number of variants.
-#' @param y Unused; retained for signature compatibility.
-#' @param susieAshFit Optional fitted SuSiE-ASH object.
-#' @param fitRetention How much of the fit is kept on the returned weights:
-#'   \code{"none"} attaches nothing, \code{"slim"} and \code{"full"} attach
-#'   it as the \code{"fit"} attribute. These extractors hold no trimmable
-#'   intermediates, so the two retaining levels behave alike here.
-#' @return Numeric vector of variant weights.
-#' @examples
-#' data(eqtlRegionExample)
-#' X <- eqtlRegionExample$X[, 1:30]
-#' y <- eqtlRegionExample$yRes
-#' fit <- susieR::susie(X, y, L = 5)
-#' susieAshWeights(susieAshFit = fit)
-#' @importFrom checkmate assertFlag
-#' @export
-susieAshWeights <- function(
-    X = NULL,
-    y = NULL,
-    susieAshFit = NULL,
-    fitRetention = c("none", "slim", "full")
-) {
-    fitRetention <- arg_match(fitRetention)
-    .susieExtractWeights(
-        susieAshFit,
-        X,
-        requiredFields = c("alpha", "mu", "theta"),
-        token = "susieAsh",
-        fitRetention = fitRetention
-    )
-}
-
 #' Compute SuSiE-inf TWAS weights
 #'
 #' Extracts coefficients from an existing SuSiE-inf fit
@@ -3896,7 +3709,7 @@ susieAshWeights <- function(
 #'
 #' @param X Optional genotype matrix; when supplied it is only used to
 #'   check that the fit covers the same number of variants.
-#' @param y Unused; retained for signature compatibility.
+#' @param y Unused. The weight-method interface supplies the response.
 #' @param susieInfFit Optional fitted SuSiE-inf object.
 #' @param fitRetention How much of the fit is kept on the returned weights:
 #'   \code{"none"} attaches nothing, \code{"slim"} and \code{"full"} attach
@@ -3907,7 +3720,7 @@ susieAshWeights <- function(
 #' data(eqtlRegionExample)
 #' X <- eqtlRegionExample$X[, 1:30]
 #' y <- eqtlRegionExample$yRes
-#' fit <- susieR::susie(X, y, L = 5)
+#' fit <- susieR::susie(X, y, L = 5, unmappable_effects = "inf")
 #' susieInfWeights(susieInfFit = fit)
 #' @importFrom checkmate assertFlag
 #' @export
@@ -3956,11 +3769,7 @@ susieInfWeights <- function(
         )
         abort(msg)
     }
-    weights <- if (all(is_in(requiredFields, names(fit)))) {
-        .susieCoefWeights(fit)
-    } else {
-        rep(0, length(fit$pip))
-    }
+    weights <- .susieCoefWeights(fit, requiredFields)
     if (identical(fitRetention, "none")) {
         return(weights)
     }
@@ -4047,7 +3856,8 @@ susieRssWeights <- function(
 #'   z = vapply(ss, function(s) s[1] / s[2], numeric(1)),
 #'   n = rep(nrow(X), ncol(X)))
 #' LD <- cor(X)
-#' fit <- susieR::susie_rss(z = stat$z, R = LD, n = nrow(X), L = 5)
+#' fit <- susieR::susie_rss(z = stat$z, R = LD, n = nrow(X), L = 5,
+#'     unmappable_effects = "inf")
 #' susieInfRssWeights(stat, susieInfRssFit = fit)
 #' @importFrom checkmate assertList assertFlag
 #' @export
@@ -4068,54 +3878,6 @@ susieInfRssWeights <- function(
         ),
         requiredFields = c("alpha", "mu", "theta"),
         token = "susieInf",
-        fitRetention = fitRetention,
-        variantIds = stat[["variantNames"]]
-    )
-}
-
-#' Compute SuSiE-ASH-RSS TWAS weights
-#'
-#' Extracts coefficients from an existing SuSiE-ASH-RSS fit
-#' (\code{susieR::susie_rss()} with \code{unmappable_effects = "ash"}), as
-#' \code{\link{fineMappingPipeline}} makes it; it fits nothing itself.
-#'
-#' @inheritParams susieRssWeights
-#' @param susieAshRssFit Optional pre-fitted SuSiE-ASH-RSS object.
-#' @return Numeric vector of variant weights.
-#' @examples
-#' data(eqtlRegionExample)
-#' X <- eqtlRegionExample$X[, 1:30]
-#' y <- eqtlRegionExample$yRes
-#' ss <- lapply(seq_len(ncol(X)), function(j) {
-#'   coef(summary(lm(y ~ X[, j])))[2, 1:2]
-#' })
-#' stat <- list(
-#'   bhat = vapply(ss, `[`, numeric(1), 1L),
-#'   shat = vapply(ss, `[`, numeric(1), 2L),
-#'   z = vapply(ss, function(s) s[1] / s[2], numeric(1)),
-#'   n = rep(nrow(X), ncol(X)))
-#' LD <- cor(X)
-#' fit <- susieR::susie_rss(z = stat$z, R = LD, n = nrow(X), L = 5)
-#' susieAshRssWeights(stat, susieAshRssFit = fit)
-#' @importFrom checkmate assertList assertFlag
-#' @export
-susieAshRssWeights <- function(
-    stat,
-    ldReference = NULL,
-    susieAshRssFit = NULL,
-    fitRetention = c("slim", "none", "full")
-) {
-    assertList(stat)
-    fitRetention <- arg_match(fitRetention)
-    .susieRssExtractWeights(
-        fit = susieAshRssFit,
-        nVariants = .rssVariantCount(
-            stat,
-            .ldRefOpen(ldReference),
-            "susieAshRssWeights"
-        ),
-        requiredFields = c("alpha", "mu", "theta"),
-        token = "susieAsh",
         fitRetention = fitRetention,
         variantIds = stat[["variantNames"]]
     )
@@ -4157,105 +3919,12 @@ mvsusieWeights <- function(
     fitRetention = c("none", "slim", "full")
 ) {
     fitRetention <- arg_match(fitRetention)
-    .mvsusieExtractWeights(mvsusieFit, "mvsusie", fitRetention)
-}
-
-#' Compute mvSuSiE-inf TWAS weights
-#'
-#' Extracts coefficients from an existing mvSuSiE-inf fit
-#' (\code{mvsusieR::mvsusie()} with \code{unmappable_effects = "inf"}), as
-#' \code{\link{fineMappingPipeline}} makes it; it fits nothing itself.
-#'
-#' @section Non-zero weights with zero PIPs: The weights add the posterior
-#'   mean of the unmappable effects (the fit's \code{theta}) to the sparse
-#'   effects, so a fit with no credible set still gives non-zero weights,
-#'   as \code{\link{susieInfWeights}} does.
-#'
-#' @inheritParams mvsusieWeights
-#' @param mvsusieInfFit A fitted mvSuSiE-inf object, or the trimmed one a
-#'   fine-mapping result stores, whose precomputed \code{coef} is read.
-#'   Required.
-#' @return Matrix of variant weights, with the fit attached as attribute
-#'   \code{"fit"} unless \code{fitRetention = "none"}.
-#' @examples
-#' data(multiTraitData)
-#' # The unmappable effects take conditions observed on the same samples.
-#' observed <- stats::complete.cases(multiTraitData$Y)
-#' X <- multiTraitData$X[observed, 1:60]
-#' Y <- multiTraitData$Y[observed, ]
-#' # With an mvsusieR that fits unmappable effects
-#' if (requireNamespace("mvsusieR", quietly = TRUE) &&
-#'   "unmappable_effects" %in% names(formals(mvsusieR::mvsusie))) {
-#'   fit <- fitMvsusie(X = X, Y = Y,
-#'     prior_variance = buildMvsusieMixturePrior(R = ncol(Y)),
-#'     methodArgs = MvsusieInfOptions(max_iter = 50))
-#'   mvsusieInfWeights(mvsusieInfFit = fit)
-#' }
-#' @export
-mvsusieInfWeights <- function(
-    X = NULL,
-    Y = NULL,
-    mvsusieInfFit = NULL,
-    fitRetention = c("none", "slim", "full")
-) {
-    fitRetention <- arg_match(fitRetention)
-    .mvsusieExtractWeights(mvsusieInfFit, "mvsusieInf", fitRetention)
-}
-
-#' Compute mvSuSiE-ash TWAS weights
-#'
-#' Extracts coefficients from an existing mvSuSiE-ash fit
-#' (\code{mvsusieR::mvsusie()} with \code{unmappable_effects = "ash"}), as
-#' \code{\link{fineMappingPipeline}} makes it; it fits nothing itself.
-#'
-#' @section Non-zero weights with zero PIPs: The weights add the posterior
-#'   mean of the unmappable effects (the fit's \code{theta}, fitted by
-#'   mr.mash) to the slot-weighted sparse effects, so a fit with no
-#'   credible set still gives non-zero weights, as
-#'   \code{\link{susieAshWeights}} does.
-#'
-#' @inheritParams mvsusieWeights
-#' @param mvsusieAshFit A fitted mvSuSiE-ash object, or the trimmed one a
-#'   fine-mapping result stores, whose precomputed \code{coef} is read.
-#'   Required.
-#' @return Matrix of variant weights, with the fit attached as attribute
-#'   \code{"fit"} unless \code{fitRetention = "none"}.
-#' @examples
-#' data(multiTraitData)
-#' # The unmappable effects take conditions observed on the same samples.
-#' observed <- stats::complete.cases(multiTraitData$Y)
-#' X <- multiTraitData$X[observed, 1:60]
-#' Y <- multiTraitData$Y[observed, ]
-#' # With an mvsusieR that fits unmappable effects
-#' if (requireNamespace("mvsusieR", quietly = TRUE) &&
-#'   "unmappable_effects" %in% names(formals(mvsusieR::mvsusie))) {
-#'   fit <- fitMvsusie(X = X, Y = Y,
-#'     prior_variance = buildMvsusieMixturePrior(R = ncol(Y)),
-#'     methodArgs = MvsusieAshOptions(max_iter = 20))
-#'   mvsusieAshWeights(mvsusieAshFit = fit)
-#' }
-#' @export
-mvsusieAshWeights <- function(
-    X = NULL,
-    Y = NULL,
-    mvsusieAshFit = NULL,
-    fitRetention = c("none", "slim", "full")
-) {
-    fitRetention <- arg_match(fitRetention)
-    .mvsusieExtractWeights(mvsusieAshFit, "mvsusieAsh", fitRetention)
-}
-
-# The weights of an existing fit of mvSuSiE-family `token`. These never
-# fine-map, so a NULL `fit` is an error naming the argument that takes one.
-# @noRd
-.mvsusieExtractWeights <- function(fit, token, fitRetention) {
+    fit <- mvsusieFit
     if (is.null(fit)) {
-        msg <- glue(
-            "{token}Weights: `{token}Fit` is required. This extracts weights ",
-            "from an existing mvSuSiE fit and never runs fine-mapping ",
-            "itself; fit it via fineMappingPipeline() and pass the result in."
-        )
-        abort(msg)
+        abort(str_c(
+            "mvsusieWeights: `mvsusieFit` is required. Supply an existing ",
+            "mvSuSiE fit from fineMappingPipeline()."
+        ))
     }
     weights <- .mvsusieFitCoef(fit)
     if (identical(fitRetention, "none")) {
@@ -4622,148 +4291,18 @@ mvsusieRssWeights <- function(
 ) {
     assertList(stat)
     fitRetention <- arg_match(fitRetention)
-    .mvsusieRssExtractWeights(
-        stat,
-        .ldRefOpen(ldReference),
-        mvsusieRssFit,
-        "mvsusie",
-        fitRetention
-    )
-}
-
-#' Compute mvSuSiE-inf-RSS TWAS weights from summary statistics
-#'
-#' Extracts coefficients from an existing mvSuSiE-inf-RSS fit
-#' (\code{mvsusieR::mvsusie_rss()} with \code{unmappable_effects = "inf"}),
-#' as \code{\link{fineMappingPipeline}} makes it; it fits nothing itself.
-#' The fit is checked against \code{stat} and \code{ldReference} as in
-#' \code{\link{mvsusieRssWeights}}, and the weights include the unmappable
-#' effects, as in \code{\link{mvsusieInfWeights}}.
-#'
-#' @inheritParams mvsusieRssWeights
-#' @param mvsusieInfRssFit A fitted \code{mvsusieInfRss} object, or the
-#'   trimmed one a fine-mapping result stores. Required: this extracts
-#'   weights and never runs fine-mapping itself.
-#' @return A numeric matrix of per-variant per-context weights (variants x
-#'   conditions).
-#' @examples
-#' data(eqtlRegionExample)
-#' X <- eqtlRegionExample$X[, 1:30]
-#' y <- eqtlRegionExample$yRes
-#' ss <- lapply(seq_len(ncol(X)), function(j) {
-#'   coef(summary(lm(y ~ X[, j])))[2, 1:2]
-#' })
-#' stat <- list(
-#'   bhat = vapply(ss, `[`, numeric(1), 1L),
-#'   shat = vapply(ss, `[`, numeric(1), 2L),
-#'   z = vapply(ss, function(s) s[1] / s[2], numeric(1)),
-#'   n = rep(nrow(X), ncol(X)))
-#' LD <- cor(X)
-#' # With an mvsusieR that fits unmappable effects
-#' if (requireNamespace("mvsusieR", quietly = TRUE) &&
-#'   "unmappable_effects" %in% names(formals(mvsusieR::mvsusie_ss))) {
-#'   fit <- fitMvsusieRss(Z = stat$z, R = LD, N = nrow(X),
-#'     prior_variance = 1, methodArgs = MvsusieInfRssOptions())
-#'   mvsusieInfRssWeights(stat, mvsusieInfRssFit = fit)
-#' }
-#' @export
-mvsusieInfRssWeights <- function(
-    stat,
-    ldReference = NULL,
-    mvsusieInfRssFit = NULL,
-    fitRetention = c("none", "slim", "full")
-) {
-    assertList(stat)
-    fitRetention <- arg_match(fitRetention)
-    .mvsusieRssExtractWeights(
-        stat,
-        .ldRefOpen(ldReference),
-        mvsusieInfRssFit,
-        "mvsusieInf",
-        fitRetention
-    )
-}
-
-#' Compute mvSuSiE-ash-RSS TWAS weights from summary statistics
-#'
-#' Extracts coefficients from an existing mvSuSiE-ash-RSS fit
-#' (\code{mvsusieR::mvsusie_rss()} with \code{unmappable_effects = "ash"}),
-#' as \code{\link{fineMappingPipeline}} makes it; it fits nothing itself.
-#' The fit is checked against \code{stat} and \code{ldReference} as in
-#' \code{\link{mvsusieRssWeights}}, and the weights include the unmappable
-#' effects, as in \code{\link{mvsusieAshWeights}}.
-#'
-#' @inheritParams mvsusieRssWeights
-#' @param mvsusieAshRssFit A fitted \code{mvsusieAshRss} object, or the
-#'   trimmed one a fine-mapping result stores. Required: this extracts
-#'   weights and never runs fine-mapping itself.
-#' @return A numeric matrix of per-variant per-context weights (variants x
-#'   conditions).
-#' @examples
-#' data(eqtlRegionExample)
-#' X <- eqtlRegionExample$X[, 1:30]
-#' y <- eqtlRegionExample$yRes
-#' ss <- lapply(seq_len(ncol(X)), function(j) {
-#'   coef(summary(lm(y ~ X[, j])))[2, 1:2]
-#' })
-#' stat <- list(
-#'   bhat = vapply(ss, `[`, numeric(1), 1L),
-#'   shat = vapply(ss, `[`, numeric(1), 2L),
-#'   z = vapply(ss, function(s) s[1] / s[2], numeric(1)),
-#'   n = rep(nrow(X), ncol(X)))
-#' LD <- cor(X)
-#' # With an mvsusieR that fits unmappable effects
-#' if (requireNamespace("mvsusieR", quietly = TRUE) &&
-#'   "unmappable_effects" %in% names(formals(mvsusieR::mvsusie_ss))) {
-#'   fit <- fitMvsusieRss(Z = stat$z, R = LD, N = nrow(X),
-#'     prior_variance = 1, methodArgs = MvsusieAshRssOptions(max_iter = 20))
-#'   mvsusieAshRssWeights(stat, mvsusieAshRssFit = fit)
-#' }
-#' @export
-mvsusieAshRssWeights <- function(
-    stat,
-    ldReference = NULL,
-    mvsusieAshRssFit = NULL,
-    fitRetention = c("none", "slim", "full")
-) {
-    assertList(stat)
-    fitRetention <- arg_match(fitRetention)
-    .mvsusieRssExtractWeights(
-        stat,
-        .ldRefOpen(ldReference),
-        mvsusieAshRssFit,
-        "mvsusieAsh",
-        fitRetention
-    )
-}
-
-# The weights of an existing RSS fit of mvSuSiE-family `token`, checked
-# against the block `stat` (and `ldReference`) describe: the block the fit
-# is being combined with, so a fit from a different one is refused rather
-# than extracted.
-# @noRd
-.mvsusieRssExtractWeights <- function(
-    stat,
-    ldReference,
-    fit,
-    token,
-    fitRetention
-) {
-    label <- str_c(token, "RssWeights")
+    reference <- .ldRefOpen(ldReference)
+    fit <- mvsusieRssFit
     if (is.null(fit)) {
-        msg <- glue(
-            "{label}: `{token}RssFit` is required. This extracts ",
-            "weights from an existing mvSuSiE-RSS fit and never runs ",
-            "fine-mapping itself; fit it via fineMappingPipeline() and pass ",
-            "the result in."
-        )
-        abort(msg)
+        abort(str_c(
+            "mvsusieRssWeights: `mvsusieRssFit` is required. Supply an ",
+            "existing mvSuSiE-RSS fit from fineMappingPipeline()."
+        ))
     }
     weights <- .mvsusieFitCoef(fit)
     .mvsusieRssAssertBlock(
         weights,
-        .rssVariantCount(stat, ldReference, label),
-        token
+        .rssVariantCount(stat, reference, "mvsusieRssWeights")
     )
     if (identical(fitRetention, "none")) {
         return(weights)
@@ -4774,12 +4313,12 @@ mvsusieAshRssWeights <- function(
 # The supplied fit must describe the LD block it is being extracted against;
 # the pairing is what makes the weights comparable across a region.
 # @noRd
-.mvsusieRssAssertBlock <- function(weights, nVariants, token) {
+.mvsusieRssAssertBlock <- function(weights, nVariants) {
     if (is.na(nVariants) || nrow(weights) == nVariants) {
         return(invisible(NULL))
     }
     abort(glue(
-        "Dimension mismatch: {token}Rss fit has {nrow(weights)} variants ",
+        "Dimension mismatch: mvsusieRss fit has {nrow(weights)} variants ",
         "but the statistics describe {nVariants}."
     ))
 }
@@ -5253,8 +4792,6 @@ extractTopPipInfo <- function(fmRow, sumstats) {
 # =============================================================================
 # SuSiE-family fitters (single-fit wrappers + per-block dispatch)
 # -----------------------------------------------------------------------------
-# Relocated here from fineMappingPipeline.R so all method-fitting wrappers live
-# in one file, alongside fitMvsusie / fitFsusie / fitSusieInfThenSusie.
 # `.fmFitSusie{Indiv,Rss,Ser}` each invoke a single susieR entry point;
 # `.fmFit{X,Rss}Block` fit every requested token on one (X, y) / (z, R, n)
 # block. They call orchestration helpers that remain in fineMappingPipeline.R
@@ -5292,14 +4829,12 @@ extractTopPipInfo <- function(fmRow, sumstats) {
         unmappable_effects = info$unmappableEffects
     )
     fitArgs <- if (!is.null(chainFromInf) && token != "susieInf") {
-        # SuSiE(-ash) initialised from a SuSiE-inf fit. userArgs are folded
+        # SuSiE initialised from a SuSiE-inf fit. userArgs are folded
         # into the arg prep (not merged afterwards) so L_greedy is clamped to
         # min(#inf effects, L) rather than passed through raw.
         chainedArgs <- prepareSusieFromInfArgs(
             .fmMergeUserArgs(list(), userArgs),
-            chainFromInf,
-            refineDefault = if (token == "susie") TRUE else NULL,
-            unmappableEffects = if (token == "susieAsh") "ash" else "none"
+            chainFromInf
         )
         chainedSettings <- compact(chainedArgs)
         list_assign(
@@ -5309,11 +4844,7 @@ extractTopPipInfo <- function(fmRow, sumstats) {
             coverage = coverage
         )
     } else {
-        tokenDefaults <- .fmSusieTokenDefaults(token)
-        .fmMergeUserArgs(
-            list_assign(baseArgs, !!!tokenDefaults),
-            userArgs
-        )
+        .fmSusieArgs(baseArgs, token, userArgs)
     }
     .setFinemappingFitClass(exec(susieR::susie, !!!fitArgs), token)
 }
@@ -5359,7 +4890,6 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     fitArgs <- if (!is.null(chainFromInf) && token != "susieInf") {
         .fmRssChainedArgs(
             baseArgs,
-            token,
             userArgs,
             chainFromInf,
             z,
@@ -5368,7 +4898,7 @@ extractTopPipInfo <- function(fmRow, sumstats) {
             coverage
         )
     } else {
-        .fmRssNonChainedArgs(baseArgs, token, userArgs)
+        .fmSusieArgs(baseArgs, token, userArgs)
     }
     # All susie_rss fits get the "susieRss" S3 class for post-processing (drives
     # the Xcorr cs-input mode); token distinction stays in the `method` column.
@@ -5410,12 +4940,11 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     )
 }
 
-# SuSiE-RSS(-ash) initialised from a SuSiE-inf fit; userArgs folded into the arg
+# SuSiE-RSS initialised from a SuSiE-inf fit; userArgs folded into the arg
 # prep so L_greedy is clamped rather than passed through raw. `ldArgs` is
 # list(R = ) or list(X = ), whichever form of the LD the fit reads.
 .fmRssChainedArgs <- function(
     baseArgs,
-    token,
     userArgs,
     chainFromInf,
     z,
@@ -5425,9 +4954,7 @@ extractTopPipInfo <- function(fmRow, sumstats) {
 ) {
     chainedArgs <- prepareSusieFromInfArgs(
         .fmMergeUserArgs(list(), userArgs),
-        chainFromInf,
-        refineDefault = if (token == "susie") TRUE else NULL,
-        unmappableEffects = if (token == "susieAsh") "ash" else "none"
+        chainFromInf
     )
     chainedSettings <- compact(chainedArgs)
     list_assign(
@@ -5439,26 +4966,12 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     )
 }
 
-# Non-chained fit: token-specific defaults then the user methodArgs merge.
-.fmRssNonChainedArgs <- function(baseArgs, token, userArgs) {
-    tokenDefaults <- .fmSusieTokenDefaults(token)
-    .fmMergeUserArgs(
-        list_assign(baseArgs, !!!tokenDefaults),
-        userArgs
-    )
-}
-
-# Token-specific susie defaults. `model_init` is deliberately not among them:
-# baseArgs never carries one, so susieR's own default already applies.
-# @noRd
-.fmSusieTokenDefaults <- function(token) {
+# Apply the same defaults to individual-level and RSS fits.
+.fmSusieArgs <- function(baseArgs, token, userArgs) {
     if (token == "susieInf") {
-        return(list(convergence_method = "pip", refine = FALSE))
+        baseArgs <- list_assign(baseArgs, convergence_method = "pip", refine = FALSE)
     }
-    if (token == "susieAsh") {
-        return(list(convergence_method = "pip"))
-    }
-    list()
+    .fmMergeUserArgs(baseArgs, userArgs)
 }
 
 # Single-effect (SER) sumstat fit via susieR::susie_ser on z + n. LD-free (no R,
@@ -5670,19 +5183,9 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     tid
 ) {
     if (tk == "susieInf") {
-        if (!chainLocal$keepInf) {
-            return(NULL)
-        }
         return(infFit)
     }
-    chainFrom <- if (
-        (tk == "susie" && chainLocal$chainSusie) ||
-            (tk == "susieAsh" && chainLocal$chainAsh)
-    ) {
-        infFit
-    } else {
-        NULL
-    }
+    chainFrom <- if (tk == "susie" && chainLocal$chainSusie) infFit
     if (verbose >= 1) {
         msg <- glue(
             "Fitting {tk} for (context='{ctx}', trait='{tid}') ..."
@@ -5913,10 +5416,7 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     )
 }
 
-# Standard multi-effect SuSiE-RSS fit (susie / susieAsh): the only branch that
-# carries susieR's finite-sample R diagnostics and honours the SER fallback.
-# The plain susie model reads the LD reference's factor when there is one;
-# susieAsh needs the matrix (see .fmRssLd()).
+# Standard SuSiE-RSS fit with finite-sample LD diagnostics and SER fallback.
 .fmRssFitStd <- function(
     tk,
     chainLocal,
@@ -5930,14 +5430,7 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     verbose,
     label
 ) {
-    chainFrom <- if (
-        (tk == "susie" && chainLocal$chainSusie) ||
-            (tk == "susieAsh" && chainLocal$chainAsh)
-    ) {
-        infFit
-    } else {
-        NULL
-    }
+    chainFrom <- if (tk == "susie" && chainLocal$chainSusie) infFit
     if (verbose >= 1) {
         msg <- glue("Fitting {tk} (RSS) for {label} ...")
         inform(msg)
@@ -6023,9 +5516,6 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     label
 ) {
     if (tk == "susieInf") {
-        if (!chainLocal$keepInf) {
-            return(NULL)
-        }
         return(list(fit = infFit, flag = NA, isStd = FALSE, multiFit = NULL))
     }
     if (tk == "ser") {
@@ -6119,20 +5609,6 @@ extractTopPipInfo <- function(fmRow, sumstats) {
 # =============================================================================
 # Named helpers for map/apply call sites (no inline lambdas)
 # =============================================================================
-
-# Translate one legacy cs_coverage_<C> column name to the canonical form.
-# @noRd
-.translateOneLegacyCsColumn <- function(x) {
-    x <- as.character(x)
-    oldParts <- str_match(
-        x,
-        regex("^cs_coverage_([0-9.]+)$", ignore_case = TRUE)
-    )[1L, ]
-    if (!is.na(oldParts[[1L]])) {
-        return(formatCsColumn(as.numeric(oldParts[[2L]]), "susie"))
-    }
-    x
-}
 
 # @noRd
 .camelToSnakeOne <- function(m, lookup) {
@@ -6307,18 +5783,8 @@ extractTopPipInfo <- function(fmRow, sumstats) {
 # (variant, CS) rows for the i-th entry, labelled cs_<entry>_<set>.
 # @noRd
 .extractCsEntryRows <- function(i, entries, csCol) {
-    topLoci <- .translateLegacyTopLociCsColumns(
-        .fmrRowTopLoci(entries[[i]])
-    )
-    if (
-        is.null(topLoci) ||
-            nrow(topLoci) == 0 ||
-            !is_in(csCol, names(topLoci))
-    ) {
-        return(NULL)
-    }
-    pipCol <- resolvePipColumn(topLoci)
-    if (is.null(pipCol)) {
+    topLoci <- .fmrRowTopLoci(entries[[i]])
+    if (is.null(topLoci) || !all(is_in(c(csCol, "pip"), names(topLoci)))) {
         return(NULL)
     }
     csIdx <- .fmCsIdx(topLoci[[csCol]])
@@ -6332,17 +5798,16 @@ extractTopPipInfo <- function(fmRow, sumstats) {
         .extractCsSetRows,
         csIdx = csIdx,
         topLoci = topLoci,
-        pipCol = pipCol,
         i = i
     )
 }
 
 # @noRd
-.extractCsSetRows <- function(sn, csIdx, topLoci, pipCol, i) {
+.extractCsSetRows <- function(sn, csIdx, topLoci, i) {
     keep <- !is.na(csIdx) & csIdx == sn
     topLoci |>
         filter(keep) |>
-        select("variant_id", pip = all_of(pipCol)) |>
+        select("variant_id", "pip") |>
         mutate(set_name = str_c("cs_", i, "_", sn))
 }
 
@@ -6396,7 +5861,7 @@ extractTopPipInfo <- function(fmRow, sumstats) {
 # buildMvsusieMixturePrior() wraps them, restricted to the fit's conditions
 # (`conditionNames` = colnames(Y)). `V` becomes mvsusie's residual_variance.
 # A NULL fit, NULL matrices, or no surviving component falls back to the
-# canonical mixture, matching the legacy `else` branch.
+# canonical mixture.
 # Returns list(priorVariance, residualVariance) (residualVariance NULL only
 # when no fit was supplied at all).
 # @noRd
@@ -6427,8 +5892,6 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     if (length(w0Updated) == 0L) {
         return(.fmCanonicalPrior(fitParts$V, conditionNames, R))
     }
-    # Components of the fit's prior other than the data-driven ones (the
-    # null is dropped by rescaleCovW0()) are the canonical matrices.
     list(
         priorVariance = buildMvsusieMixturePrior(
             conditionNames = conditionNames,
@@ -6436,76 +5899,17 @@ extractTopPipInfo <- function(fmRow, sumstats) {
             mixtureWeights = w0Updated,
             weightsTol = weightsTol
         ),
-        residualVariance = fitParts$V,
-        dataDrivenPriorMatrices = ddpm,
-        canonicalPriorMatrices = !all(is_in(names(rescaled), names(ddpm$U)))
+        residualVariance = fitParts$V
     )
 }
 
-# The prior of the unmappable effects of `token`'s fit (mvsusieR's
-# unmappable_prior). For mvsusieAsh with the data-driven matrices of the
-# run's mr.mash fit (carried on `mvPrior`), that fit's prior on the
-# conditions `conditionNames`, as mrmashWrapper() builds it: those matrices,
-# and the canonical ones when the fit had them, over the grid of `sumstats`
-# (Bhat, Shat: the conditions' simple regressions on the standardized
-# variables, the scale mvsusieR fits theta on). The grid is in units of the
-# residual standard deviations `residualSd` (.residualSd()) when the prior
-# is relative to them (mvsusieR's relative_unmappable_prior, its default).
-# NULL leaves mvsusieR's default, or the one the method's options give
-# (`userArgs`), which then replaces it whole rather than being merged into
-# it; and with unmappable_scale = "single", where mvsusieR builds the prior
-# from the shape (.fmUnmappableShape()). `sumstats` is only computed when
-# it is used.
-# @noRd
-.fmAshThetaPrior <- function(
-    token,
-    mvPrior,
-    conditionNames,
-    sumstats,
-    userArgs,
-    residualSd = 1
-) {
-    U <- pluck(mvPrior, "dataDrivenPriorMatrices", "U")
-    user <- as.list(userArgs)
-    single <- identical(user$unmappable_scale, "single")
-    if (
-        !identical(token, "mvsusieAsh") ||
-            is.null(U) ||
-            !is.null(user$unmappable_prior) ||
-            single
-    ) {
-        return(NULL)
-    }
-    conditionU <- if (is.null(colnames(U[[1L]]))) {
-        # nocov start: only mvsusieAsh fits reach this, and they need an
-        # mvsusieR that takes unmappable_prior, which no release does yet.
-        # Remove the marks once one does.
-        U
-        # nocov end
-    } else {
-        map(U, .mashSubsetMatrix, conditionsToKeep = conditionNames)
-    }
-    relative <- user$relative_unmappable_prior %||% TRUE
-    gridSd <- if (isTRUE(relative)) residualSd else 1
-    buildMrmashPriorMatrices(
-        Bhat = t(t(sumstats$Bhat) / gridSd),
-        Shat = t(t(sumstats$Shat) / gridSd),
-        dataDrivenPriorMatrices = list(U = conditionU),
-        canonicalPriorMatrices = isTRUE(mvPrior$canonicalPriorMatrices)
-    )$S0
-}
-
-# The residual standard deviations of a fit's outcomes (for theta's prior,
-# .fmAshThetaPrior()): those of the residual variance it starts from (a
-# matrix, or one variance per outcome), or of the outcomes `Y` when it
-# starts from their covariance, as mvsusieR does; 1 (the z scale) when it
-# has neither.
+# The residual standard deviations used to scale the mr.mash prior grid.
+# Take them from the starting variances or covariance, then the observed
+# phenotypes, or use 1 for z-scores.
 # @noRd
 .residualSd <- function(residualVariance, Y = NULL) {
-    # nocov start: only mvsusieAsh fits and mr.mash's relative prior
-    # (.mrmashGridSd()) reach this, and they need an mvsusieR that takes
-    # unmappable_prior or an mr.mashr that takes relative_S0, which no
-    # release does yet. Remove the marks once one does.
+    # nocov start: .mrmashGridSd() requires relative_S0, which the released
+    # mr.mashr does not support yet.
     if (is.null(dim(residualVariance)) && !is.null(residualVariance)) {
         return(sqrt(residualVariance))
     }
@@ -6519,55 +5923,6 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     # nocov end
 }
 
-# The covariance of the unmappable effects of `token`'s fit, or its shape
-# (mvsusieR's unmappable_variance). With the data-driven matrices of the
-# run's mash prior (carried on `mvPrior`), that mixture collapsed over its
-# weights, sum_k w_k U_k (.mashCollapseWeights()), on the conditions
-# `conditionNames`, learned genome-wide. For mvsusieInf it gives the
-# polygenic effects their correlations, while the fit estimates each
-# condition's variance; with unmappable_scale = "single" or "shrink" in the
-# method's options (`userArgs`), it is the shape whose scale the fit learns
-# over all the conditions, for mvsusieAsh as well. NULL leaves mvsusieR's
-# default (no correlation), or the one the method's options give.
-# @noRd
-.fmUnmappableShape <- function(token, mvPrior, conditionNames, userArgs) {
-    ddpm <- pluck(mvPrior, "dataDrivenPriorMatrices")
-    user <- as.list(userArgs)
-    pooled <- is_in(
-        user$unmappable_scale %||% "per_outcome",
-        c("single", "shrink")
-    )
-    wanted <- identical(token, "mvsusieInf") ||
-        (identical(token, "mvsusieAsh") && pooled)
-    if (!wanted || is.null(ddpm$U) || !is.null(user$unmappable_variance)) {
-        return(NULL)
-    }
-    collapsed <- reduce(map2(ddpm$U, .mashCollapseWeights(ddpm), `*`), `+`)
-    if (is.null(colnames(collapsed))) {
-        # nocov start: only mvsusieInf and mvsusieAsh fits reach this, and
-        # they need an mvsusieR that takes unmappable_effects, which no
-        # release does yet. Remove the marks once one does.
-        return(collapsed)
-        # nocov end
-    }
-    .mashSubsetMatrix(collapsed, conditionsToKeep = conditionNames)
-}
-
-# The weights a mash prior's matrices are collapsed with, in the order of
-# its matrices and summing to 1: its mixture weights, 0 for the matrices
-# without one (canonical matrices added after the fit), or equal weights
-# when it carries none.
-# @noRd
-.mashCollapseWeights <- function(ddpm) {
-    matched <- ddpm$w[names(ddpm$U) %||% character()]
-    w <- if (length(matched) == 0L || all(is.na(matched))) {
-        rep(1, length(ddpm$U))
-    } else {
-        replace(matched, is.na(matched), 0)
-    }
-    unname(w / sum(w))
-}
-
 # Per-column marginal-association z-scores of y on each column of X (univariate
 # regression z = betahat / sebetahat), used by the individual-level absZ screen.
 # @noRd
@@ -6578,11 +5933,7 @@ extractTopPipInfo <- function(fmRow, sumstats) {
 
 # Single-effect (SER) pre-screen, individual-level. Reports whether a
 # residualized (X, y) block shows a strong enough signal (by the chosen metric)
-# to be worth a full fit. `screen` is a screen spec (see .asScreen): a legacy
-# PIP cutoff (numeric scalar, 0 = off) OR a resolved list(metric, cutoff) for
-# one of pip / absZ / bf / logBf. Ports the deleted multivariate_pipeline.R
-# `skipConditions` / susie_twas `pip_cutoff_to_skip` logic (the individual-level
-# analog of the sumstat-path `.applyEntryScreen`):
+# to be worth a full fit. See .asScreen() for the supported metrics.
 #   * no screen (NULL / 0 / non-scalar numeric) -> always keep.
 #   * pip cutoff < 0 uses the adaptive 3 / nVariants threshold.
 #   * absZ needs no susie fit; pip/bf/logBf fit susie L = 1 once (its
@@ -6635,14 +5986,10 @@ extractTopPipInfo <- function(fmRow, sumstats) {
     maxLbf > (if (metric == "bf") log(cutoff) else cutoff)
 }
 
-# Per-fold mvsusie / mvsusieInf weights. Reuses the data-driven reweighted
-# prior + residual covariance from the full-data mr.mash fit on every fold --
-# the prior is over conditions, identical across folds (only samples are held
-# out). NULL mvPrior -> the canonical mixture over this fold's outcome
-# columns, which is the same prior .fmCanonicalPrior() builds for the
-# full-data path.
+# Fit mvSuSiE on a training fold with its mr.mash prior if available,
+# otherwise use the canonical mixture over this fold's outcome columns.
 # @noRd
-.fmFoldWeightsMv <- function(token, Xtr, Ytr, coverage, userArgs, mvPrior) {
+.fmFoldWeightsMv <- function(Xtr, Ytr, coverage, userArgs, mvPrior) {
     baseArgs <- list(
         X = Xtr,
         Y = Ytr,
@@ -6656,26 +6003,10 @@ extractTopPipInfo <- function(fmRow, sumstats) {
             mvPrior$priorVariance
         }
     )
-    priorArgs <- compact(list(
-        residual_variance = mvPrior$residualVariance,
-        unmappable_prior = .fmAshThetaPrior(
-            token,
-            mvPrior,
-            colnames(Ytr),
-            .mrmashComputeSumstats(Xtr, Ytr, standardize = TRUE, threads = 1L),
-            userArgs,
-            .residualSd(mvPrior$residualVariance, Ytr)
-        ),
-        unmappable_variance = .fmUnmappableShape(
-            token,
-            mvPrior,
-            colnames(Ytr),
-            userArgs
-        )
-    ))
+    priorArgs <- compact(list(residual_variance = mvPrior$residualVariance))
     withPrior <- list_assign(baseArgs, !!!priorArgs)
     mvArgs <- .fmMergeUserArgs(withPrior, userArgs)
-    fitMvsusieArgs <- .fmMvsusieSplitArgs(token, fitMvsusie, mvArgs)
+    fitMvsusieArgs <- .splitMethodArgs(fitMvsusie, mvArgs)
     fit <- exec(fitMvsusie, !!!fitMvsusieArgs)
     raw <- as.matrix(mvsusieWeights(mvsusieFit = fit))
     `rownames<-`(raw, rownames(raw) %||% colnames(Xtr))
@@ -6717,23 +6048,6 @@ SusieInfRssOptions <- function(...) {
 
 #' @rdname fineMappingMethodOptions
 #' @export
-SusieAshOptions <- function(...) {
-    .fmMethodOptions("susieR::susie", "SusieAshOptions", "susieAsh", list(...))
-}
-
-#' @rdname fineMappingMethodOptions
-#' @export
-SusieAshRssOptions <- function(...) {
-    .fmMethodOptions(
-        "susieR::susie_rss",
-        "SusieAshRssOptions",
-        "susieAshRss",
-        list(...)
-    )
-}
-
-#' @rdname fineMappingMethodOptions
-#' @export
 SerOptions <- function(...) {
     .fmMethodOptions("susieR::susie_ser", "SerOptions", "ser", list(...))
 }
@@ -6757,54 +6071,6 @@ MvsusieRssOptions <- function(...) {
         "MvsusieRssOptions",
         "mvsusieRss",
         list(...)
-    )
-}
-
-#' @rdname fineMappingMethodOptions
-#' @export
-MvsusieInfOptions <- function(...) {
-    .fmMethodOptions(
-        "mvsusieR::mvsusie",
-        "MvsusieInfOptions",
-        "mvsusieInf",
-        list(...),
-        defaults = list(unmappable_effects = "inf")
-    )
-}
-
-#' @rdname fineMappingMethodOptions
-#' @export
-MvsusieInfRssOptions <- function(...) {
-    .fmMethodOptions(
-        "mvsusieR::mvsusie_rss",
-        "MvsusieInfRssOptions",
-        "mvsusieInfRss",
-        list(...),
-        defaults = list(unmappable_effects = "inf")
-    )
-}
-
-#' @rdname fineMappingMethodOptions
-#' @export
-MvsusieAshOptions <- function(...) {
-    .fmMethodOptions(
-        "mvsusieR::mvsusie",
-        "MvsusieAshOptions",
-        "mvsusieAsh",
-        list(...),
-        defaults = list(unmappable_effects = "ash")
-    )
-}
-
-#' @rdname fineMappingMethodOptions
-#' @export
-MvsusieAshRssOptions <- function(...) {
-    .fmMethodOptions(
-        "mvsusieR::mvsusie_rss",
-        "MvsusieAshRssOptions",
-        "mvsusieAshRss",
-        list(...),
-        defaults = list(unmappable_effects = "ash")
     )
 }
 

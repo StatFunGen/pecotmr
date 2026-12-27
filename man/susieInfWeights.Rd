@@ -15,7 +15,7 @@ susieInfWeights(
 \item{X}{Optional genotype matrix; when supplied it is only used to
 check that the fit covers the same number of variants.}
 
-\item{y}{Unused; retained for signature compatibility.}
+\item{y}{Unused. The weight-method interface supplies the response.}
 
 \item{susieInfFit}{Optional fitted SuSiE-inf object.}
 
@@ -49,6 +49,6 @@ Extracts coefficients from an existing SuSiE-inf fit
 data(eqtlRegionExample)
 X <- eqtlRegionExample$X[, 1:30]
 y <- eqtlRegionExample$yRes
-fit <- susieR::susie(X, y, L = 5)
+fit <- susieR::susie(X, y, L = 5, unmappable_effects = "inf")
 susieInfWeights(susieInfFit = fit)
 }

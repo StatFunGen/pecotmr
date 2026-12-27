@@ -997,7 +997,7 @@ test_that("twasWeightsPipeline(QtlSumStats): mvsusie needs a specification", {
 
 # ===========================================================================
 # Fine-mapping method gate: every fine-mapping method (susie / susieInf /
-# susieAsh / mvsusie / fsusie) must be paired with a fine-mapping result.
+# mvsusie / fsusie) must be paired with a fine-mapping result.
 # twasWeightsPipeline is not allowed to re-fit them from scratch. Input-
 # class compatibility is delegated to .fmCheckMethodCapabilities so the
 # rule set stays in sync with fineMappingPipeline.
@@ -1009,7 +1009,6 @@ test_that("gate: each fine-mapping method without fineMappingResult errors", {
     cases <- list(
         "QtlDataset + susie" = list(qd, "susie"),
         "QtlSumStats + susieInf" = list(.tp_makeQtlSumStats(), "susieInf"),
-        "QtlDataset + susieAsh" = list(qd, "susieAsh"),
         # Mixed: lasso is allowed, but susie/susieInf must still be gated.
         "QtlDataset + susie, susieInf, lasso" = list(
             qd,
@@ -1169,24 +1168,24 @@ test_that("gate: susie with a fineMappingResult passes susieRssFit", {
     expect_equal(fitsSeen, 1L)
 })
 
-test_that("gate: susieAsh with a fineMappingResult passes susieAshRssFit", {
+test_that("gate: susieInf with a fineMappingResult passes susieInfRssFit", {
     ss <- .tp_makeQtlSumStats()
     fmr <- .tp_makeStubFineMappingResult(
         studyName = "s1",
         contexts = "c1",
         traits = "t1",
-        method = "susieAsh"
+        method = "susieInf"
     )
     sawFit <- FALSE
     mocks <- list(
         .handleDosage = .tp_mockExtractor(),
-        susieAshRssWeights = function(
+        susieInfRssWeights = function(
             stat,
             ldReference,
-            susieAshRssFit = NULL,
+            susieInfRssFit = NULL,
             ...
         ) {
-            sawFit <<- !is.null(susieAshRssFit)
+            sawFit <<- !is.null(susieInfRssFit)
             rep(0, length(stat$variantNames))
         }
     )
@@ -1195,14 +1194,14 @@ test_that("gate: susieAsh with a fineMappingResult passes susieAshRssFit", {
     res <- suppressMessages(suppressWarnings(
         twasWeightsPipeline(
             ss,
-            methods = "susieAsh",
+            methods = "susieInf",
             fineMappingResult = fmr,
             verbose = 0
         )
     ))
     expect_s4_class(res, "TwasWeights")
     expect_equal(nrow(res), 1L)
-    expect_setequal(methodNames(res), "susieAsh")
+    expect_setequal(methodNames(res), "susieInf")
     expect_true(sawFit)
 })
 
@@ -1755,7 +1754,7 @@ test_that("sumstat mr.mash TWAS: a solver failure warns, result empty", {
     TwasWeightsRow(
         variantIds = variant_ids,
         weights = weights,
-        weightStandardized = FALSE
+        weightStandardized = TRUE
     )
 }
 
@@ -1792,7 +1791,17 @@ test_that("twasWeightsPipeline: a full cache hit fits no weights", {
     )
     expect_s4_class(res, "TwasWeights")
     expect_equal(nrow(res), 1L)
-    expect_equal(fits, 0L) # the cached entry short-circuited the fit
+    expect_equal(fits, 0L)
+    suppressMessages(twasWeightsPipeline(
+        qd,
+        methods = "lasso",
+        cisWindow = 1000L,
+        estimatePi = FALSE,
+        twasWeights = cached,
+        residualizationParam = ResidualizationParam(scaleResiduals = FALSE),
+        verbose = 0
+    ))
+    expect_equal(fits, 1L)
 })
 
 test_that("twasWeightsPipeline: a partial cache hit fits only the rest", {
@@ -2990,8 +2999,7 @@ test_that(".twasFineMappingFits: ignores non-susie methods (e.g. lasso)", {
         context = "c1",
         trait = "t1"
     )
-    # Only susie should be picked up; lasso is not in the
-    # susie/susieInf/susieAsh canonical menu.
+    # Only susie is a fine-mapping method.
     expect_equal(names(out), "susie")
 })
 
@@ -3096,17 +3104,11 @@ test_that(".twasMergeRegionEntries rbinds matrix weights across regions", {
     expect_equal(names(methodFits(m)), c("r1", "r2"))
 })
 
-test_that(".twasNormalizeCharMethods: fine-mapping-only tokens skip lookup", {
-    # `ser` and `fsusie` are fine-mapping tokens with no weight extractor in
-    # the method table, so `regular` is empty and the lookup is never called.
+test_that("ser and fsusie resolve to their registered weight extractors", {
     res <- pecotmr:::.twasNormalizeCharMethods(c("ser", "fsusie"))
     expect_equal(res$tokens, c("ser", "fsusie"))
-    expect_equal(
-        sort(names(res$methodList)),
-        c("fsusie_weights", "ser_weights")
-    )
-    expect_equal(res$methodList[["ser_weights"]], list())
-    expect_equal(res$methodList[["fsusie_weights"]], list())
+    expect_equal(attr(res$methodList$ser_weights, "impl"), "serWeights")
+    expect_equal(attr(res$methodList$fsusie_weights, "impl"), "fsusieWeights")
 })
 
 test_that("twasWeightsPipeline(QtlDataset): region is a GRanges", {
@@ -3593,13 +3595,6 @@ test_that(".twasMergeRegionEntries: all-NULL entries -> NULL", {
 # -----------------------------------------------------------------------------
 # .twasNormalizeMethods / .twasTokensFromMethodList / .twasIsMultivariateToken
 # -----------------------------------------------------------------------------
-
-test_that(".twasNormalizeMethods stubs a fine-mapping token with no learner", {
-    norm <- pecotmr:::.twasNormalizeMethods(c("lasso", "fsusie"))
-    expect_true("fsusie" %in% norm$tokens)
-    expect_true("fsusie_weights" %in% names(norm$methodList))
-    expect_equal(norm$methodList$fsusie_weights, list())
-})
 
 test_that(".twasTokensFromMethodList: an unknown snake key stays bare", {
     toks <- pecotmr:::.twasTokensFromMethodList(
@@ -4719,91 +4714,6 @@ test_that("mvsusie weights are read off a fit across studies", {
     }
 })
 
-# .tp_xsFm's run of mvsusieInf: mvSuSiE across the two studies with
-# unmappable effects, cross-validated on three folds.
-delayedAssign(
-    ".tp_xsFmInf",
-    suppressWarnings(suppressMessages(fineMappingPipeline(
-        .fm_disjointStudies(),
-        methods = FineMappingMethodsParam(
-            qtlDatasetMethods = list(
-                mvsusieInf = MvsusieInfOptions(verbose = FALSE)
-            )
-        ),
-        jointSpecification = "study",
-        cisWindow = 50000L,
-        initializeWithSusieInf = FALSE,
-        credibleSetParam = CredibleSetParam(maxNumSingleEffects = 2L),
-        crossValidationParam = CrossValidationParam(folds = 3),
-        verbose = 0
-    )))
-)
-
-test_that("mvsusieInf weights are read off a fit across studies", {
-    .fm_skipIfNoMvsusieInf()
-    tw <- .tp_xsTwas(
-        "mvsusieInf",
-        fineMappingResult = .tp_xsFmInf,
-        cisWindow = 50000L,
-        crossValidationParam = CrossValidationParam(folds = 3)
-    )
-    expect_equal(as.character(tw$jointStudies), rep("study1;study2", 2L))
-    fit <- susieFit(.tp_xsFmRow(.tp_xsFmInf, "study1", "mvsusieInf"))
-    # The studies' unmappable effects are uncorrelated, the default.
-    expect_equal(fit$tau2[1L, 2L], 0)
-    for (s in c("study1", "study2")) {
-        cell <- .tp_xsCell(tw, s, "mvsusieInf")
-        expect_equal(
-            unname(weights(cell)),
-            unname(mvsusieInfWeights(mvsusieInfFit = fit)[, s])
-        )
-        # Its scores are the fine-mapping run's, from folds that fit
-        # mvsusieInf itself.
-        fmCv <- cvResult(.tp_xsFmRow(.tp_xsFmInf, s, "mvsusieInf"))
-        expect_equal(
-            unname(cvResult(cell)$metrics),
-            unname(fmCv$performance$mvsusie_inf_performance[1L, ])
-        )
-    }
-})
-
-test_that("mvsusieInf weights on a genotype panel are its fit's", {
-    .fm_skipIfNoMvsusieInf()
-    # The panel's LD reaches mvsusie_rss as a factor.
-    skip_if_not(
-        is_in("X", names(formals(mvsusieR::mvsusie_rss))),
-        "mvsusieR predates an LD factor"
-    )
-    data(qtlSumStatsMulticontextExample, envir = environment())
-    ss <- qtlSumStatsMulticontextExample
-    fm <- suppressMessages(fineMappingPipeline(
-        ss,
-        methods = "mvsusieInf",
-        jointSpecification = "context"
-    ))
-    tw <- suppressMessages(twasWeightsPipeline(
-        ss,
-        methods = "mvsusieInf",
-        jointSpecification = "context",
-        fineMappingResult = fm,
-        verbose = 0
-    ))
-    fit <- susieFit(pecotmr:::.fmrRowParts(fm, 1L))
-    contexts <- as.character(fm$context)
-    expect_equal(dim(fit$tau2), rep(length(contexts), 2L))
-    for (k in seq_along(contexts)) {
-        cell <- pecotmr:::.twrCellParts(
-            tw,
-            which(tw$context == contexts[[k]]),
-            "mvsusieInf"
-        )
-        expect_equal(
-            unname(weights(cell)),
-            unname(fit$coef[pecotmr:::.twrPartsVariantIds(cell), k])
-        )
-    }
-})
-
 test_that("weights across studies sit beside each study's own", {
     tw <- .tp_xsTwas(
         c("susie", "mvsusie"),
@@ -5403,6 +5313,7 @@ test_that("the ensemble across studies stacks each study's own fits", {
 test_that("EnsembleParam stacks within a study, per SD, by default", {
     p <- EnsembleParam()
     expect_false(p$acrossStudies)
+    expect_equal(p$r2Threshold, 0.01)
     expect_equal(p$transferScale, "perSd")
     expect_error(EnsembleParam(transferScale = "perVariant"), "transferScale")
     expect_error(EnsembleParam(acrossStudies = NA), "acrossStudies")
@@ -6033,7 +5944,7 @@ test_that("no fineMappingResult means no fine-mapping methods are present", {
 })
 
 test_that("a fine-mapping token with no weight extractor is refused", {
-    # susie/susieInf/susieAsh/mvsusie/fsusie have adapters; `ser` is a
+    # susie/susieInf/mvsusie/fsusie have adapters; `ser` is a
     # fine-mapping-only method with no weights to extract, so asking for it
     # is an error rather than a silently missing row.
     expect_null(pecotmr:::.twasCheckFmAdapters(character(0)))
@@ -6325,7 +6236,7 @@ test_that("each path takes that path's own constructor", {
 test_that("a fine-mapping method's TWAS rows keep none of its fit", {
     # Its weights are extracted from the fineMappingResult's fit; a row
     # keeping it too held a second copy per (gene, context).
-    for (tk in c("susie", "susieInf", "susieAsh", "mvsusie", "fsusie")) {
+    for (tk in c("susie", "susieInf", "mvsusie", "fsusie")) {
         expect_identical(pecotmr:::.twasRowRetention(tk, "full"), "none")
     }
     expect_identical(pecotmr:::.twasRowRetention("lasso", "full"), "full")
@@ -6334,6 +6245,45 @@ test_that("a fine-mapping method's TWAS rows keep none of its fit", {
     cfg <- list(fitRetention = "none")
     expect_identical(pecotmr:::.jointRetentionLevel(cfg, "mvsusie"), "none")
     expect_identical(pecotmr:::.jointRetentionLevel(cfg, "mrmash"), "slim")
+})
+
+test_that("TWAS checks the scale of matching fits and CV-only rows", {
+    qd <- .tp_makeQtlDataset(traits = "ENSG_A")
+    .tp_mockFits()
+    local_mocked_bindings(
+        .handleDosage = .tp_mockExtractor(),
+        .package = "pecotmr"
+    )
+    run <- function(fm, scaled, cv = CrossValidationParam()) {
+        twasWeightsPipeline(
+            qd,
+            methods = "susie",
+            fineMappingResult = fm,
+            cisWindow = 1000L,
+            residualizationParam = ResidualizationParam(
+                scaleResiduals = scaled
+            ),
+            crossValidationParam = cv,
+            verbose = 0
+        )
+    }
+    fm <- .tp_makeStubFineMappingResult(traits = c("ENSG_A", "ENSG_B"))
+    fm$standardized <- c(FALSE, TRUE)
+    expect_error(run(fm, TRUE), "scaleResiduals = FALSE")
+    expect_false(weightStandardized(run(fm, FALSE)))
+    cv <- list(samplePartition = data.frame(Sample = "s1", Fold = 1L))
+    only <- QtlFineMappingResult(
+        studyName = "study1",
+        context = "brain",
+        trait = "ENSG_A",
+        method = "susie",
+        entry = list(pecotmr:::.fmCvOnlyRow(cv)),
+        weightStandardized = TRUE
+    )
+    expect_error(
+        run(only, FALSE, CrossValidationParam(folds = 2, fitFullData = FALSE)),
+        "scaleResiduals = TRUE"
+    )
 })
 
 test_that("a fine-mapping fit on other variants than TWAS's is refused", {

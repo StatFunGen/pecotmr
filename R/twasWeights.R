@@ -1310,67 +1310,6 @@ TwasWeights <- function(
     `colnames<-`(w, colnames(shape))
 }
 
-# ---- saved collections -------------------------------------------------------
-
-# A collection saved with one row per (study, context, trait, method), its
-# methods folded into gene rows; one saved per gene is left as it is.
-# @noRd
-.twasFoldMethodRows <- function(object) {
-    cols <- .tupleColumnNames(object)
-    if (!is_in("method", cols) || is_in("methods", cols)) {
-        return(object)
-    }
-    .withMetadata(
-        .twasNewValidated(.twasLegacyCellInputs(object)),
-        S4Vectors::metadata(object)
-    )
-}
-
-# The constructor's inputs for a saved per-method collection, one cell per
-# saved row.
-# @noRd
-.twasLegacyCellInputs <- function(object) {
-    md <- mcols(object, use.names = FALSE)
-    keyCols <- intersect(.TWAS_KEY_COLUMNS, colnames(md))
-    list(
-        keys = as_tibble(set_names(
-            map(keyCols, .twasMdCharacter, md = md),
-            keyCols
-        )),
-        method = .twasMethodToken(as.character(md$method)),
-        entry = map(seq_along(object), .twasLegacyRow, x = object, md = md),
-        traitPos = if (is_in("traitPos", colnames(md))) md$traitPos,
-        region = if (is_in("region", colnames(md))) md$region,
-        ldRefs = .rowLdRefs(object)
-    )
-}
-
-# @noRd
-.twasMdCharacter <- function(cn, md) {
-    as.character(md[[cn]])
-}
-
-# Saved row `i` as the TwasWeightsRow it was built from: its weights the
-# element's `weight` column, its payload the row's columns.
-# @noRd
-.twasLegacyRow <- function(i, x, md) {
-    gr <- .rtlGatherElements(x, i)
-    mc <- mcols(gr, use.names = FALSE)
-    w <- .unnamedWeights(mc$weight)
-    new(
-        "TwasWeightsRow",
-        variants = S4Vectors::`mcols<-`(
-            gr,
-            value = `[[<-`(mc, "weight", value = w)
-        ),
-        weights = w,
-        methodFits = md$fits[[i]],
-        cvResult = .cvJoinPartition(md$cvResult[[i]], .mdCvPartition(x, md, i)),
-        weightStandardized = isTRUE(md$standardized[[i]]),
-        weightsDataType = md$dataType[[i]]
-    )
-}
-
 # A gene's methods sit on one chromosome: its row is one element.
 # @noRd
 .twasRefuseMultiChromosome <- function(stores) {
@@ -1566,65 +1505,6 @@ setMethod(
     }
 )
 
-# A collection saved with one row per (study, context, trait, method) holds
-# a gene's methods in rows of their own; they are folded into its row
-# (.twasFoldMethodRows()), which also drops what saved rows carried that rows
-# no longer do -- variant ids on the weights, a `fitVariants` column, each
-# row's own CV partition. The inherited update runs either way, for the
-# updates every collection shares.
-#' @rdname updateObject-methods
-#' @export
-setMethod(
-    "updateObject",
-    "TwasWeights",
-    function(object, ..., verbose = FALSE) {
-        if (isTRUE(verbose)) {
-            message("updateObject(object = 'TwasWeights')")
-        }
-        # A collection saved with one row per method is rebuilt per gene,
-        # which stores everything as rows now hold it. Its LD references are
-        # brought up to date first, as the rebuild reads them, and the
-        # inherited update then runs on the rebuilt collection.
-        folded <- .twasFoldMethodRows(.updateRowLdRefs(object))
-        methods::callNextMethod(.twasShareFits(folded), ..., verbose = verbose)
-    }
-)
-
-# A collection saved one row per gene before rows shared their fits holds
-# each method's fit in its `fits` cell and mr.mash's per-fold fits in its
-# cvResult. Both move to the fits dictionary, where the rows of a joint fit
-# share one entry.
-# @noRd
-#' @importFrom methods slot<-
-.twasShareFits <- function(object) {
-    md <- mcols(object, use.names = FALSE)
-    if (!is_in("methods", colnames(md)) || is_in("foldFits", colnames(md))) {
-        return(object)
-    }
-    n <- lengths(md$methods)
-    rowOf <- rep(seq_along(n), n)
-    fitted <- .twasStoredFits(
-        list_flatten(map(as.list(md$fits), unname)),
-        list_flatten(map(as.list(md$cvResult), unname))
-    )
-    md$fits <- .twasKeysByRow(fitted$fits, rowOf)
-    md$foldFits <- .twasKeysByRow(fitted$foldFits, rowOf)
-    md$cvResult <- S4Vectors::SimpleList(map2(
-        unname(split(fitted$cv, rowOf)),
-        as.list(md$methods),
-        set_names
-    ))
-    cols <- colnames(md)
-    order <- append(setdiff(cols, "foldFits"), "foldFits", match("fits", cols))
-    methods::slot(object, "fits", check = FALSE) <- fitted$entries
-    S4Vectors::`mcols<-`(object, value = md[, order])
-}
-
-# @noRd
-.twasKeysByRow <- function(keys, rowOf) {
-    IRanges::CharacterList(unname(split(keys, rowOf)))
-}
-
 #' @rdname weightStandardized
 #' @export
 setMethod(
@@ -1812,11 +1692,6 @@ setMethod("show", "TwasWeights", function(object) {
         # No fitting defaults: susieWeights extracts from a supplied fit.
         args = list()
     ),
-    susieAsh = list(
-        fn = "susie_ash_weights",
-        impl = "susieAshWeights",
-        args = list()
-    ),
     susieInf = list(
         fn = "susie_inf_weights",
         impl = "susieInfWeights",
@@ -1901,16 +1776,6 @@ setMethod("show", "TwasWeights", function(object) {
         fn = "mvsusie_weights",
         impl = "mvsusieWeights",
         # No fitting defaults: mvsusieWeights extracts from a supplied fit.
-        args = list()
-    ),
-    mvsusieInf = list(
-        fn = "mvsusie_inf_weights",
-        impl = "mvsusieInfWeights",
-        args = list()
-    ),
-    mvsusieAsh = list(
-        fn = "mvsusie_ash_weights",
-        impl = "mvsusieAshWeights",
         args = list()
     ),
     mrmash = list(
@@ -2711,22 +2576,10 @@ setMethod("show", "TwasWeights", function(object) {
     full
 }
 
-# The canonical fine-mapping token behind a weight-method name, accepting the
-# token itself (`susieInf`), its camelCase weight function (`susieInfWeights`),
-# its snake_case registry key (`susie_inf_weights`) and that key's row label
-# (`susie_inf`). Stripping the suffix is not enough on its own: that turns
-# `susie_inf_weights` into `susie_inf`, which is not the registry's token.
+# Resolve a method name, function name or registry key to a fine-mapping token.
 # @noRd
 .twasFmTokenFor <- function(method) {
-    methodKeys <- map_chr(.twasFineMappingMethodAdapters, "methodKey")
-    rowLabels <- str_remove(methodKeys, "_weights$")
-    hit <- names(methodKeys)[which(
-        methodKeys == method | rowLabels == method
-    )]
-    if (length(hit) == 1L) {
-        return(hit)
-    }
-    bare <- str_remove(method, "(_weights|Weights)$")
+    bare <- .twasMethodToken(str_remove(method, "(_weights|Weights)$"))
     if (is_in(bare, names(.twasFineMappingMethodAdapters))) {
         return(bare)
     }
@@ -3097,12 +2950,11 @@ setMethod("show", "TwasWeights", function(object) {
 #' \itemize{
 #'   \item `samplePartition`: A dataframe showing the sample partitioning used
 #'   in the cross-validation.
-#'   \item `prediction`: A list of matrices with predicted Y values for each
-#'   method and fold.
-#'   \item `metrics`: A matrix with rows representing methods and columns for
-#'   various metrics:
+#'   \item `prediction`: Held-out genetic scores \eqn{Xw} by method, without an intercept.
+#'   \item `performance`: One matrix per method, with outcomes in rows and
+#'   metrics in columns:
 #'     \itemize{
-#'       \item `corr`: Pearson's correlation between predicated and observed
+#'       \item `corr`: Pearson's correlation between predicted and observed
 #'       values.
 #'       \item `adj_rsq`: Adjusted R-squared value (which indicates the
 #'       proportion of variance explained by the model) that accounts for the
@@ -3185,12 +3037,8 @@ twasWeightsCv <- function(
 .twasCvMultivariateMethods <- c(
     "mrmash_weights",
     "mvsusie_weights",
-    "mvsusie_inf_weights",
-    "mvsusie_ash_weights",
     "mrmashWeights",
-    "mvsusieWeights",
-    "mvsusieInfWeights",
-    "mvsusieAshWeights"
+    "mvsusieWeights"
 )
 
 # Refuse per-fold fits that were not produced on the folds being scored. A
@@ -3397,15 +3245,8 @@ twasWeightsCv <- function(
 # fsusieWeights extracts from the supplied fsusieFit.
 # @noRd
 .twasMultivariateWeightMethods <- c(
-    "mrmash_weights",
-    "mvsusie_weights",
-    "mvsusie_inf_weights",
-    "mvsusie_ash_weights",
+    .twasCvMultivariateMethods,
     "fsusie_weights",
-    "mrmashWeights",
-    "mvsusieWeights",
-    "mvsusieInfWeights",
-    "mvsusieAshWeights",
     "fsusieWeights"
 )
 
@@ -4018,9 +3859,7 @@ twasPredict <- function(X, weightsList) {
         .var.name = "weightsList"
     )
     if (is(weightsList, "TwasWeights")) {
-        # Every (gene, method) cell's weights, keyed by the method name for
-        # the legacy "<method>_predicted" convention; ensembleWeights()
-        # rebinds the suffix.
+        # ensembleWeights() reads one <method>_predicted column per method.
         cells <- .twasCells(weightsList)
         wl <- set_names(
             map2(cells$row, cells$method, .twasCellWeightsAt, x = weightsList),
@@ -4045,64 +3884,28 @@ twasPredict <- function(X, weightsList) {
 #' data-driven prior for the inclusion probability, \code{pi}, of the
 #' spike-and-slab Bayesian methods (bayesB and bayesC).
 #'
-#' @param weightResults Named list of weight vectors or matrices as returned by
-#'   \code{\link{learnTwasWeights}}. The mr.ash element should have a
-#'   \code{"fit"} attribute containing the model fit object (set
-#'   \code{fitRetention = "slim"} in \code{learnTwasWeights} to obtain
-#'   this).
+#' @param weightResults A \code{\link{TwasWeights}} collection from
+#'   \code{\link{learnTwasWeights}} with a retained mr.ash fit.
 #'
-#' @return A scalar sparsity estimate (proportion of non-zero effects).
+#' @return The estimated proportion of nonzero effects for the first mr.ash fit.
 #' @examples
-#' estimateSparsity(list(mrash_weights = structure(c(0.1, 0, 0.3),
-#'   fit = list(pi = c(0.6, 0.2, 0.2)))))
+#' entry <- TwasWeightsRow(variantIds = "chr1:100:A:G", weights = 0.1,
+#'     methodFits = list(pi = c(0.7, 0.3)))
+#' estimateSparsity(TwasWeights(studyName = "s1", context = "c1", trait = "t1",
+#'     method = "mrash", entry = list(entry)))
 #' @export
 estimateSparsity <- function(weightResults) {
-    if (is(weightResults, "TwasWeights")) {
-        # Method names on the new TwasWeights collection are bare tokens
-        # ("mrash"), not the snake_case _weights suffix form.
-        cells <- .twasCells(weightResults)
-        idx <- which(cells$method == "mrash")
-        if (length(idx) == 0L) {
-            msg <- glue(
-                "mr.ash entry not found in TwasWeights. Run ",
-                "learnTwasWeights() ",
-                "with fitRetention = \"slim\" and ensure 'mrash' is in ",
-                "the method list."
-            )
-            abort(msg)
-        }
-        fit <- methodFits(
-            .twrCellParts(weightResults, cells$row[[idx[[1L]]]], "mrash")
-        )
-        if (is.null(fit) || is.null(fit$pi)) {
-            msg <- glue(
-                "mr.ash fit object not found. Run learnTwasWeights() with ",
-                "fitRetention = \"slim\" ",
-                "and ensure mrash_weights is included."
-            )
-            abort(msg)
-        }
-    } else {
-        w <- weightResults[["mrash_weights"]]
-        if (is.null(w)) {
-            abort(
-                "mr.ash weights ('mrash_weights') not found in weightResults."
-            )
-        }
-        fit <- attr(w, "fit")
-        if (is.null(fit) || is.null(fit$pi)) {
-            msg <- glue(
-                "mr.ash fit object not found. Run learnTwasWeights() with ",
-                "fitRetention = \"slim\" ",
-                "and ensure mrash_weights is included."
-            )
-            abort(msg)
-        }
+    assertClass(weightResults, "TwasWeights")
+    cells <- .twasCells(weightResults)
+    idx <- match("mrash", cells$method)
+    if (is.na(idx)) {
+        abort("mr.ash entry not found in TwasWeights.")
     }
-
-    # fit$pi[1] is the weight on the spike (sa2[1] = 0); 1 - pi[1] = non-null
-    # proportion
-    return(1 - fit$pi[1])
+    fit <- methodFits(.twrCellParts(weightResults, cells$row[[idx]], "mrash"))
+    if (is.null(fit$pi)) {
+        abort('mr.ash fit object not found. Use fitRetention = "slim" or "full".')
+    }
+    1 - fit$pi[1L]
 }
 
 # ---- map/apply helpers (lambda-free callbacks) ---------------------------

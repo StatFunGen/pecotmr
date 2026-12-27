@@ -646,6 +646,30 @@ test_that("dprVbWeights returns length-p weights and retains the fit", {
     expect_false(is.null(attr(w, "fit")))
 })
 
+test_that("DPR standardizes the training data and restores prediction units", {
+    skip_if_not_installed("RcppDPR")
+    f <- .rrwXy()
+    X <- sweep(f$X, 2L, seq_len(f$p), "*") + 2
+    y <- 10 + 3 * f$y
+    set.seed(42)
+    w <- dprWeights(X, y, fitRetention = "full", retainX = TRUE)
+    fit <- attr(w, "fit")
+    set.seed(42)
+    ref <- RcppDPR::fit_model(as.numeric(scale(y)), matrix(1, f$n), scale(X))
+    want <- as.numeric(ref$beta) * sd(y) / apply(X, 2L, sd)
+    expect_equal(as.numeric(w), unname(want))
+    expect_equal(fit$x, X)
+    expect_equal(fit$y, y)
+    expect_equal(
+        as.numeric(predict(fit, X)),
+        mean(y) + sd(y) * as.numeric(predict(ref, scale(X)))
+    )
+    set.seed(42)
+    ones <- DprOptions(w = matrix(1, f$n, 1L))
+    expect_equal(dprWeights(X, y, methodArgs = ones), as.numeric(w))
+    expect_equal(dprWeights(X, rep(10, f$n)), numeric(f$p))
+})
+
 test_that("dprGibbsWeights returns length-p weights", {
     skip_if_not_installed("RcppDPR")
     f <- .rrwXy()
@@ -653,12 +677,15 @@ test_that("dprGibbsWeights returns length-p weights", {
     invisible(capture.output(
         w <- dprGibbsWeights(
             f$X,
-            f$y,
+            f$y + 10,
             sStep = 200,
-            methodArgs = DprOptions(show_progress = FALSE)
+            fitRetention = "slim",
+            methodArgs = DprOptions(w_step = 100, show_progress = FALSE)
         )
     ))
     expect_length(w, f$p)
+    fit <- attr(w, "fit")
+    expect_equal(fit$post_Ealpha[[1L]] / 200, fit$pheno_mean)
 })
 
 test_that("dprAdaptiveGibbsWeights returns length-p weights", {
@@ -689,6 +716,7 @@ test_that("dprWeights fits the caller's covariates in place of the intercept", {
     ))
     expect_length(fit, f$p)
     expect_equal(nrow(attr(fit, "fit")$w), nrow(f$X))
+    expect_equal(attr(fit, "fit")$y, f$y)
     expect_error(
         dprWeights(
             f$X,

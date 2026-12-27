@@ -1,9 +1,6 @@
 #' @include qtlSumStats.R gwasSumStats.R MethodParam.R
 #' @title Fine-Mapping Pipeline
-#' @description S4-dispatched per-region fine-mapping entry point that
-#'   replaces the deprecated \code{univariateAnalysisPipeline},
-#'   \code{multivariateAnalysisPipeline}, \code{rssAnalysisPipeline},
-#'   and \code{susieRssPipeline} pipelines. Accepts:
+#' @description Fine-map each genomic region using the following inputs.
 #'   \itemize{
 #'     \item a \code{\link{QtlDataset}} for individual-level cohort
 #'           fits (per-context / per-trait univariate SuSiE; joint
@@ -29,8 +26,6 @@
 #'           input; \code{susieR::susie_rss} (same) on RSS.}
 #'     \item{\code{susieInf}}{\code{unmappable_effects = "inf"}
 #'           variant of the same.}
-#'     \item{\code{susieAsh}}{\code{unmappable_effects = "ash"}
-#'           variant of the same.}
 #'     \item{\code{ser}}{Single-effect regression via
 #'           \code{susieR::susie_ser} on summary statistics
 #'           (\code{z}, \code{n}); LD-free (no \code{R}, no \code{L}),
@@ -42,24 +37,6 @@
 #'           level input, \code{mvsusieR::mvsusie_rss} on sumstat input,
 #'           over the groups \code{jointSpecification} makes, which it
 #'           needs. Errors on \code{GwasSumStats} input.}
-#'     \item{\code{mvsusieInf}}{\code{unmappable_effects = "inf"} variant
-#'           of \code{mvsusie}, set by \code{\link{MvsusieInfOptions}}:
-#'           the polygenic effects are integrated out, with a covariance
-#'           across conditions that is estimated, zero between studies by
-#'           default. A study's conditions must be observed on the same
-#'           samples, as the pipeline fits them; \code{\link{fitMvsusie}}
-#'           refuses missing phenotypes within a study.}
-#'     \item{\code{mvsusieAsh}}{\code{unmappable_effects = "ash"} variant
-#'           of \code{mvsusie}, set by \code{\link{MvsusieAshOptions}}: as
-#'           susieAsh, the unmappable effects are fitted by mr.mash to the
-#'           residuals of the confident sparse effects, outside the LD
-#'           neighborhoods of the signals still being resolved, with a
-#'           Beta-Binomial slot prior on the single effects. Their prior
-#'           is the one \code{MvsusieAshOptions(unmappable_prior = )}
-#'           gives, else the run's mr.mash prior (the data-driven
-#'           matrices of its mr.mash fit and the canonical ones, over its
-#'           grid) when the run has one, else mvsusieR's. The same
-#'           observation rule as \code{mvsusieInf} applies.}
 #'     \item{\code{fsusie}}{\code{fsusieR::susiF} joint fit over the
 #'           groups \code{jointSpecification} makes, which it needs.
 #'           Individual-level only; errors on any SumStats input.}
@@ -68,15 +45,9 @@
 #'           \code{\link{twasWeightsPipeline}}.}
 #'   }
 #'
-#' @section Chained initialisation: When \code{susieInf} is requested alongside
-#'   \code{susie} and/or \code{susieAsh} and
-#'   \code{initializeWithSusieInf = TRUE} (the default), the SuSiE-inf fit
-#'   is computed
-#'   first and used as initialisation
-#'   for the SuSiE / SuSiE-ash fits, mirroring the legacy
-#'   \code{univariateAnalysisPipeline} / \code{susieRssPipeline} chained init
-#'   behaviour. SuSiE-inf is dropped from the final result when the caller did
-#'   not explicitly request it (only used as init).
+#' @section Chained initialisation: When both \code{susieInf} and \code{susie}
+#'   are requested, the SuSiE-inf fit initialises SuSiE unless
+#'   \code{initializeWithSusieInf = FALSE}.
 #'
 #' @section QC contract: All \code{QtlSumStats} and \code{GwasSumStats} inputs
 #'   must have been QC'd via \code{\link{summaryStatsQc}}; the pipeline errors
@@ -85,6 +56,8 @@
 #'   per-entry processing runs every variant is guaranteed to be present in the
 #'   LD panel and a local LD matrix can be built with
 #'   \code{extractBlockGenotypes} + \code{computeLd("sample")}.
+#'   Regions flagged by \code{pipScreenSkipped} in the QC audit produce no
+#'   rows. If all regions are screened out, the result is empty.
 #'
 #' @section Optional resume cache: Supplying \code{fineMappingResult} of an
 #'   existing fine-mapping result skips re-fitting any \code{(study,
@@ -96,45 +69,6 @@
 #'   \code{jointStudies} / \code{jointContexts} / \code{jointTraits}), so a
 #'   fit of the tuple in another group is refit rather than borrowed.
 #'
-#' @section Intentional behaviours dropped from the pre-stub pipelines:
-#' The four pre-stub pipelines (\code{univariateAnalysisPipeline} /
-#' \code{multivariateAnalysisPipeline} / \code{rssAnalysisPipeline} /
-#' \code{susieRssPipeline}) carried several behaviours that are
-#' deliberately not ported here:
-#' \itemize{
-#'   \item TWAS weights computation (\code{twasWeights = TRUE} path):
-#'         lives in \code{\link{twasWeightsPipeline}} now.
-#'   \item Filtering knobs (now \code{genotypeFilterParam} /
-#'         \code{panelFilterParam}, \code{ldReferenceMetaFile}): individual-
-#'         level QC lives on the \code{QtlDataset} constructor; sumstat
-#'         QC lives in \code{summaryStatsQc()}. No filtering happens
-#'         inside this pipeline.
-#'   \item Diagnostic re-analysis paths
-#'         (\code{singleEffect} / \code{bayesianConditionalRegression}
-#'         reanalysis on the RSS path): these are not exposed as
-#'         dedicated method tokens. Callers who want a single-effect
-#'         fit can request it via per-method kwargs, e.g.
-#'         \code{methods = FineMappingMethodsParam(susie = list(L = 1))}
-#'         \code{methods} parameter).
-#'   \item \code{loadRssData} and explicit
-#'         \code{ldReferenceMetaFile} arguments: the new
-#'         \code{QtlSumStats} / \code{GwasSumStats} carry the
-#'         (already-QC'd) sumstats and \code{ldReference} directly.
-#'   \item Verbose \code{methodName} suffixing (e.g.
-#'         \code{"susie_rss_NO_QC"}, \code{"susie_rss_SLALOM_RAISS_imputed"}):
-#'         the method column on the returned collection
-#'         carries the bare token (\code{"susie"},
-#'         \code{"susieInf"}, \code{"mvsusie"}, ...) only. QC
-#'         provenance is recorded on the sumstats: \code{qcOptions()} and,
-#'         per row, \code{qcInfo()}.
-#'   \item An entry that \code{summaryStatsQc(pipCutoffToSkip = ...)} screened
-#'         out (recorded in its row's \code{pipScreenSkipped} column of
-#'         \code{qcInfo()}, and emptied to 0 variants) is \strong{skipped},
-#'         not fit: it produces no row and a message with the screen reason.
-#'         An all-screened collection yields a valid empty result rather than
-#'         an error.
-#' }
-#'
 #' @param data A \code{QtlDataset}, \code{MultiStudyQtlDataset},
 #'   \code{QtlSumStats}, or \code{GwasSumStats}. Each row of a
 #'   \code{GwasSumStats} is fine-mapped as one region, so it should be an LD
@@ -144,9 +78,8 @@
 #'   \itemize{
 #'     \item A character vector of method tokens, e.g.
 #'           \code{c("susie", "susieInf", "mvsusie")} (any subset of
-#'           \code{c("susie", "susieInf", "susieAsh", "mvsusie",
-#'           "mvsusieInf", "mvsusieAsh", "fsusie")}, subject to
-#'           per-class compatibility).
+#'           \code{c("susie", "susieInf", "ser", "mvsusie",
+#'           "fsusie")}, subject to per-class compatibility).
 #'     \item A \code{\link{FineMappingMethodsParam}} record keyed by method
 #'           token, where each value is a list of per-method kwargs to
 #'           splice into the underlying fitter, e.g.
@@ -193,11 +126,9 @@
 #'   labels are renumbered to stay unique. \code{TRUE} concatenates the ranges'
 #'   genotypes into one joint fit. Ignored for a single-range / cis
 #'   (\code{traitId} + \code{cisWindow}) request.
-#' @param initializeWithSusieInf Logical. When \code{susieInf} is in
-#'   \code{methods} alongside \code{susie} and/or \code{susieAsh}, whether the
-#'   SuSiE-inf fit initialises the chained downstream method(s). Default
-#'   \code{TRUE}. A choice between methods rather than a property of the
-#'   credible sets, which is why it stands alone.
+#' @param initializeWithSusieInf If both \code{susieInf} and \code{susie}
+#'   are requested, use the SuSiE-inf fit to initialise SuSiE (default
+#'   \code{TRUE}).
 #' @param credibleSetParam How credible sets are built and reported, built with
 #'   \code{\link{CredibleSetParam}}: \code{coverage} (default \code{0.95}),
 #'   \code{secondaryCoverage} (\code{c(0.7, 0.5)}), \code{signalCutoff}
@@ -217,8 +148,8 @@
 #'   onto each SuSiE-family token's own arguments, so changing them needs a
 #'   refit.
 #' @param fineMappingResult Optional existing \code{QtlFineMappingResult} or
-#'   \code{GwasFineMappingResult} to use as a resume cache; tuples already
-#'   present are not refit.
+#'   \code{GwasFineMappingResult} to use as a resume cache. Individual-level
+#'   fits are recomputed if the recorded genotype scale differs from this run's.
 #' @param crossValidationParam Cross-validation settings, built with
 #'   \code{\link{CrossValidationParam}}: \code{folds} (default \code{0}, no
 #'   CV), \code{BPPARAM} for the per-fold refits, and \code{samplePartition}
@@ -266,8 +197,8 @@
 #'   \code{QtlDataset}, or the \code{QtlDataset} components of a
 #'   \code{MultiStudyQtlDataset}. When \code{TRUE}
 #'   (default \code{FALSE}), each multi-trait context's PCA-reduced phenotype is
-#'   fine-mapped with univariate SuSiE on its top principal components (ports
-#'   the legacy \code{fsusie.R} \code{susie_on_top_pc}). Each PC becomes a
+#'   fine-mapped with univariate SuSiE on its top principal components.
+#'   Each PC becomes a
 #'   pseudo-trait row keyed \code{trait = "topPC\{i\}"}, \code{method =
 #'   "susie"}. Single-trait contexts have no PCA and are skipped.
 #' @param nPCs Integer (length 1). Individual-level data only. Caps the
@@ -275,11 +206,10 @@
 #'   \code{usePCA = TRUE} (default \code{10}). The effective count is
 #'   \code{min(nPCs, usable traits)}.
 #' @param jointSpecification Optional joint-fit specification saying which
-#'   axes the joint methods (\code{mvsusie}, \code{mvsusieInf},
-#'   \code{mvsusieAsh} and \code{fsusie}) fit across. When NULL (the
-#'   default) every method is fitted one (study, context, trait) at a time,
-#'   and the joint methods stop the run, since they need this to say which
-#'   conditions they fit together. Otherwise give a character vector of axes
+#'   axes the joint methods (\code{mvsusie} and \code{fsusie}) fit across.
+#'   When NULL (the default), the pipeline fits one (study, context, trait)
+#'   at a time. Requesting either joint method without a specification stops
+#'   the run. Otherwise give a character vector of axes
 #'   (one spec) or a list of specs. A spec is a character vector drawn from
 #'   \code{"study"}, \code{"context"} and \code{"trait"}, or
 #'   \code{list(axes = <axes>, scope = <named list>)}, where \code{scope}
@@ -412,14 +342,14 @@
 #'   variants and LD its fits read (see \code{\link{estimateLocalH2}}), the
 #'   reference taken to share no samples with the study. A value is used
 #'   floored at 0.001 and capped at 0.99, and a trait with no estimate keeps
-#'   1, with a warning. It reaches \code{susie} and \code{susieAsh}, chained
+#'   1, with a warning. It reaches \code{susie}, chained
 #'   from \code{susieInf} or not, and the joint mvSuSiE fits, whose residual
 #'   variances it sets condition by condition, with the correlations of the
 #'   residual covariance of the run's mr.mash fit, or without one those
 #'   \code{mvsusie_rss} estimates from the z-scores. \code{susieInf}
-#'   re-estimates its residual variance every sweep, as \code{mvsusieInf}
-#'   does from that start; \code{ser} takes none from it. A
-#'   \code{residual_variance} set through \code{methods} wins.
+#'   re-estimates its residual variance every sweep. \code{ser} takes no
+#'   residual variance. A \code{residual_variance} set through
+#'   \code{methods} wins.
 #' @param susieRssParam Summary-statistics solver settings for
 #'   \code{QtlSumStats} / \code{GwasSumStats} input, built with
 #'   \code{\link{SusieRssParam}}. The joint mvSuSiE fits
@@ -534,11 +464,7 @@ setGeneric("fineMappingPipeline", function(data, ...) {
 #                     input. Only the SuSiE-RSS family supports per-LD-block
 #                     GWAS fine-mapping.
 # `unmappableEffects`: the value passed to susieR::susie /
-#                     susieR::susie_rss to switch between susie / susieInf /
-#                     susieAsh variants. For mvsusieInf and mvsusieAsh, the
-#                     value their options constructors (MvsusieInfOptions,
-#                     MvsusieAshOptions) set for mvsusieR. NA for the other
-#                     methods.
+#                     susieR::susie_rss for susie and susieInf.
 #
 # This table lists ONLY fine-mapping methods. TWAS-weight-oriented tokens (e.g.
 # mr.mash) are not here -- they live in .fmTwasOnlyTokens and are rejected with
@@ -560,13 +486,6 @@ setGeneric("fineMappingPipeline", function(data, ...) {
         gwasAllowed = TRUE,
         unmappableEffects = "inf"
     ),
-    susieAsh = list(
-        individualImpl = "susieR::susie",
-        sumstatImpl = "susieR::susie_rss",
-        multivariate = FALSE,
-        gwasAllowed = TRUE,
-        unmappableEffects = "ash"
-    ),
     # Single-effect regression (SER) on summary statistics via
     # susieR::susie_ser.
     # LD-free (z + n; no R, no L), so distinct from susie with L = 1.
@@ -586,24 +505,6 @@ setGeneric("fineMappingPipeline", function(data, ...) {
         multivariate = TRUE,
         gwasAllowed = FALSE,
         unmappableEffects = NA_character_
-    ),
-    # mvsusie with polygenic (unmappable) effects integrated out, the
-    # multivariate SuSiE-inf: mvsusieR's unmappable_effects = "inf".
-    mvsusieInf = list(
-        individualImpl = "mvsusieR::mvsusie",
-        sumstatImpl = "mvsusieR::mvsusie_rss",
-        multivariate = TRUE,
-        gwasAllowed = FALSE,
-        unmappableEffects = "inf"
-    ),
-    # mvsusie with unmappable effects by adaptive shrinkage, the
-    # multivariate SuSiE-ash: mvsusieR's unmappable_effects = "ash".
-    mvsusieAsh = list(
-        individualImpl = "mvsusieR::mvsusie",
-        sumstatImpl = "mvsusieR::mvsusie_rss",
-        multivariate = TRUE,
-        gwasAllowed = FALSE,
-        unmappableEffects = "ash"
     ),
     fsusie = list(
         individualImpl = "fsusieR::susiF",
@@ -702,10 +603,7 @@ setGeneric("fineMappingPipeline", function(data, ...) {
     maxNumSingleEffects,
     maxNumSingleEffectsGreedy
 ) {
-    seeded <- intersect(
-        tokens,
-        c("susie", "susieInf", "susieAsh", .fmMvsusieTokens())
-    )
+    seeded <- intersect(tokens, c("susie", "susieInf", "mvsusie"))
     if (length(seeded) == 0L) {
         return(methodArgs)
     }
@@ -905,25 +803,15 @@ setGeneric("fineMappingPipeline", function(data, ...) {
     }
 }
 
-# Given a `methods` vector, decide whether the SuSiE-inf chained-init
-# shortcut applies. Returns a list of (chainSusie, chainAsh, runInf,
-# keepInf): runInf is TRUE when susieInf must be fitted (either user
-# requested it OR a chained init needs it); keepInf is TRUE when the
-# user asked for "susieInf" in `methods` directly.
+# Initialise SuSiE from SuSiE-inf only when both were requested.
 # @noRd
 .fmResolveSusieChain <- function(tokens, initializeWithSusieInf) {
     hasInf <- is_in("susieInf", tokens)
     hasSu <- is_in("susie", tokens)
-    hasAsh <- is_in("susieAsh", tokens)
     chainSusie <- isTRUE(initializeWithSusieInf) && hasInf && hasSu
-    chainAsh <- isTRUE(initializeWithSusieInf) && hasInf && hasAsh
-    runInf <- hasInf || chainSusie || chainAsh
-    keepInf <- hasInf
     list(
         chainSusie = chainSusie,
-        chainAsh = chainAsh,
-        runInf = runInf,
-        keepInf = keepInf
+        runInf = hasInf
     )
 }
 
@@ -971,7 +859,7 @@ setGeneric("fineMappingPipeline", function(data, ...) {
 # either would come back short of what was asked for, so those tuples are
 # refit instead. `cvCfg` is the run's resolved CrossValidationParam.
 # @noRd
-.fmCacheForRun <- function(fineMappingResult, cvCfg) {
+.fmCacheForRun <- function(fineMappingResult, cvCfg, standardized = NULL) {
     if (!is(fineMappingResult, "FineMappingResultBase")) {
         return(fineMappingResult)
     }
@@ -984,6 +872,9 @@ setGeneric("fineMappingPipeline", function(data, ...) {
     hasCv <- map_lgl(rows, .fmrRowHasCv, fineMappingResult = fineMappingResult)
     usable <- (hasFit | !isTRUE(cvCfg$fitFullData)) &
         (hasCv | !.cvEnabled(cvCfg))
+    if (!is.null(standardized) && !is.null(fineMappingResult$standardized)) {
+        usable <- usable & fineMappingResult$standardized %in% standardized
+    }
     if (all(usable)) {
         return(fineMappingResult)
     }
@@ -1448,7 +1339,6 @@ setGeneric("fineMappingPipeline", function(data, ...) {
         cfg$ldReference,
         zn$variantIds,
         toRun,
-        cfg$initializeWithSusieInf,
         cfg$susieRssParam$estimateMixtureWeights
     )
     .fmFitRssBlock(
@@ -1477,8 +1367,7 @@ setGeneric("fineMappingPipeline", function(data, ...) {
 # fit accepts. A genotype reference gives its factor X (.ldFactorFromRef()):
 # the plain susie model and every credible set's purity read it directly,
 # never forming the p x p matrix. The matrix R is formed only when a fit has
-# no factor route -- susieInf, and susieAsh, whose susie_rss low-rank paths
-# fail (dev/ld-factor-audit.md) -- and is all an LdMatrix has. When the fits
+# no factor route (susieInf) or the reference is an LdMatrix. When the fits
 # estimate a GenotypeMixture's weights (`estimateMixtureWeights`), its
 # panels too (`panels`, list(R, X) of one per panel), which the fits read in
 # place of R and X.
@@ -1487,7 +1376,6 @@ setGeneric("fineMappingPipeline", function(data, ...) {
     ldReference,
     variantIds,
     toRun,
-    initializeWithSusieInf,
     estimateMixtureWeights = FALSE
 ) {
     label <- "fineMappingPipeline"
@@ -1495,8 +1383,7 @@ setGeneric("fineMappingPipeline", function(data, ...) {
         return(list(R = .ldFromRef(ldReference, variantIds, label = label)))
     }
     X <- .ldFactorFromRef(ldReference, variantIds, label = label)
-    chain <- .fmResolveSusieChain(toRun, initializeWithSusieInf)
-    needsR <- chain$runInf || is_in("susieAsh", toRun)
+    needsR <- is_in("susieInf", toRun)
     ld <- list(R = if (needsR) crossprod(X) / (nrow(X) - 1), X = X)
     if (!isTRUE(estimateMixtureWeights) || !.ldIsMixtureRef(ldReference)) {
         return(ld)
@@ -1517,62 +1404,11 @@ setGeneric("fineMappingPipeline", function(data, ...) {
     crossprod(ldFactor) / (nrow(ldFactor) - 1)
 }
 
-# The SuSiE-RSS fits whose residual variance susie_rss holds fixed on z
-# statistics, so that a trait's heritability can set it: susie, and susieAsh.
-# susieInf re-estimates its own every sweep, so a value given it is ignored.
-# @noRd
-.fmH2Tokens <- function() {
-    c("susie", "susieAsh")
-}
-
-# The mvSuSiE methods: mvsusie, and mvsusieInf and mvsusieAsh with
-# unmappable effects.
-# @noRd
-.fmMvsusieTokens <- function() {
-    c("mvsusie", "mvsusieInf", "mvsusieAsh")
-}
-
-# The multivariate methods, fitted jointly across conditions: the mvSuSiE
-# methods and fsusie (`multivariate` in .fineMappingMethodCapabilities).
+# The multivariate methods, fitted jointly across conditions.
 # @noRd
 .fmMultivariateTokens <- function() {
     caps <- .fineMappingMethodCapabilities
     names(caps)[map_lgl(caps, "multivariate")]
-}
-
-# .splitMethodArgs() for an mvSuSiE method's fit (`fn`: fitMvsusie, or with
-# `rss` fitMvsusieRss), the remainder built with the method's own
-# constructor (.fmTokenCtorsByPath()), once the installed mvsusieR is known
-# to fit the method (.fmRequireMvsusieMethod()). MvsusieInfOptions() and
-# MvsusieAshOptions() set their method's unmappable effects themselves,
-# whether or not the run gave the method options, so the value one of
-# their records carries is not given a second time.
-# @noRd
-.fmMvsusieSplitArgs <- function(token, fn, args, rss = FALSE) {
-    .fmRequireMvsusieMethod(token, rss)
-    ctor <- .fmTokenCtorsByPath()[[token]][[if (rss) 2L else 1L]]
-    .splitMethodArgs(fn, args[names(args) != "unmappable_effects"], ctor)
-}
-
-# Stop unless the installed mvsusieR fits the mvSuSiE method `token`: the
-# unmappable effects of mvsusieInf and mvsusieAsh are mvsusie's
-# unmappable_effects (with, for adaptive shrinkage, its unmappable_prior),
-# which on summary statistics mvsusie_rss passes through its `...` to
-# mvsusie_ss.
-# @noRd
-.fmRequireMvsusieMethod <- function(token, rss = FALSE) {
-    needs <- switch(
-        token,
-        mvsusieInf = "unmappable_effects",
-        mvsusieAsh = c("unmappable_effects", "unmappable_prior"),
-        character(0)
-    )
-    callee <- if (rss) {
-        c("mvsusieR::mvsusie_rss", "mvsusieR::mvsusie_ss")
-    } else {
-        "mvsusieR::mvsusie"
-    }
-    .engineRequire(callee, needs, glue("The {token} method"))
 }
 
 # The heritability the run's `h2` gives one QtlSumStats row's trait (`h2Key`),
@@ -1580,7 +1416,7 @@ setGeneric("fineMappingPipeline", function(data, ...) {
 # read (`ld`, .fmRssLd()), or its H2Estimate row's.
 # @noRd
 .fmRssH2 <- function(cfg, h2Key, zn, ld, toRun, label) {
-    if (is.null(h2Key) || !any(is_in(toRun, .fmH2Tokens()))) {
+    if (is.null(h2Key) || !is_in("susie", toRun)) {
         return(NULL)
     }
     rowLabel <- glue("fineMappingPipeline(QtlSumStats) {label}")
@@ -1601,34 +1437,15 @@ setGeneric("fineMappingPipeline", function(data, ...) {
     )
 }
 
-# The fits' arguments with the residual variance a trait's heritability `h2`
-# implies on the z scale, 1 - h2, for those of `toRun` that hold it fixed
-# (.fmH2Tokens()); a `residual_variance` the caller set wins.
+# SuSiE-RSS holds residual variance fixed on the z scale. SuSiE-inf re-estimates it.
 # @noRd
 .fmWithResidualVariance <- function(methodArgs, h2, toRun) {
-    tokens <- intersect(toRun, .fmH2Tokens())
-    if (is.null(h2) || length(tokens) == 0L) {
+    if (is.null(h2) || !is_in("susie", toRun)) {
         return(methodArgs)
     }
-    updated <- set_names(
-        map(
-            tokens,
-            .fmTokenResidualVariance,
-            methodArgs = methodArgs,
-            value = 1 - h2
-        ),
-        tokens
-    )
-    list_assign(methodArgs %||% list(), !!!updated)
-}
-
-# @noRd
-.fmTokenResidualVariance <- function(tk, methodArgs, value) {
-    args <- methodArgs[[tk]] %||% list()
-    list_assign(
-        args,
-        residual_variance = args[["residual_variance"]] %||% value
-    )
+    args <- methodArgs[["susie"]] %||% list()
+    args <- list_assign(args, residual_variance = args[["residual_variance"]] %||% (1 - h2))
+    list_assign(methodArgs %||% list(), susie = args)
 }
 
 # Fit the still-to-run RSS tokens for one QtlSumStats entry and return one
@@ -2193,9 +2010,7 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
 }
 
 # PCA-reduce a (samples x traits) phenotype matrix to its top `nPCs` principal
-# component scores, for the `usePCA` top-PC susie path. Centers + scales
-# (matching the legacy fsusie.R susie_on_top_pc), dropping incomplete rows and
-# zero-variance traits first (prcomp requires complete, non-degenerate columns).
+# component scores. Drop incomplete rows and constant traits before scaling.
 # Returns a (samples x k) score matrix, k = min(nPCs, usable traits), columns
 # named topPC1..topPCk and rows keyed by sample; NULL when < 2 usable traits or
 # samples (single-trait -> PCA undefined, so the caller skips).
@@ -2378,21 +2193,15 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
 # overrides); this routes each name to the right place, so a tool option
 # reaches the tool and an unknown name errors at the call instead of
 # vanishing. A target with no `methodArgs` formal gets the list unchanged.
-# `ctor`, when given, builds the remainder in place of the constructor the
-# target's own default names (.methodConfigLike()).
 # @noRd
-.splitMethodArgs <- function(fn, args, ctor = NULL) {
+.splitMethodArgs <- function(fn, args) {
     target <- match.fun(fn)
     fm <- names(formals(target))
     if (!is_in("methodArgs", fm)) {
         return(args)
     }
     isFormal <- is_in(names(args), setdiff(fm, "methodArgs"))
-    methodArgs <- if (is.null(ctor)) {
-        .methodConfigLike(target, args[!isFormal], fn, args$backend)
-    } else {
-        exec(ctor, !!!args[!isFormal])
-    }
+    methodArgs <- .methodConfigLike(target, args[!isFormal], fn, args$backend)
     c(args[isFormal], list(methodArgs = methodArgs))
 }
 
@@ -2527,11 +2336,11 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
     pos,
     mvPrior = NULL
 ) {
-    if (is_in(token, c("susie", "susieInf", "susieAsh"))) {
+    if (is_in(token, c("susie", "susieInf"))) {
         return(.fmFoldWeightsSusie(token, Xtr, Ytr, coverage, userArgs))
     }
-    if (is_in(token, .fmMvsusieTokens())) {
-        return(.fmFoldWeightsMv(token, Xtr, Ytr, coverage, userArgs, mvPrior))
+    if (identical(token, "mvsusie")) {
+        return(.fmFoldWeightsMv(Xtr, Ytr, coverage, userArgs, mvPrior))
     }
     if (token == "fsusie") {
         return(.fmFoldWeightsFsusie(Xtr, Ytr, pos, coverage, userArgs))
@@ -2540,7 +2349,7 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
 }
 
 
-# Per-fold univariate-susie-family weights (susie / susieInf / susieAsh).
+# Per-fold univariate-susie-family weights (susie / susieInf).
 # @noRd
 .fmFoldWeightsSusie <- function(token, Xtr, Ytr, coverage, userArgs) {
     y <- if (is.matrix(Ytr)) Ytr[, 1L] else Ytr
@@ -2554,8 +2363,7 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
     w <- switch(
         token,
         susie = susieWeights(susieFit = fit),
-        susieInf = susieInfWeights(susieInfFit = fit),
-        susieAsh = susieAshWeights(susieAshFit = fit)
+        susieInf = susieInfWeights(susieInfFit = fit)
     )
     .fmAsMat(set_names(as.numeric(w), colnames(Xtr)))
 }
@@ -3224,7 +3032,11 @@ combineFineMappingResults <- function(..., ldReference = NULL) {
         crossValidationParam = cvCfg,
         residualizationParam = residualizationParam,
         screen = screen,
-        fineMappingResult = .fmCacheForRun(fineMappingResult, cvCfg),
+        fineMappingResult = .fmCacheForRun(
+            fineMappingResult,
+            cvCfg,
+            .qtlScaleResiduals(residualizationParam)
+        ),
         fitRetention = fitRetention,
         verbose = verbose,
         seed = seed,
@@ -4183,7 +3995,7 @@ setMethod(
     }
     jointResult <- .fmDispatchJointSpecsQtlSumStats(
         parsedJointSpec,
-        intersect(norm$tokens, .fmMvsusieTokens()),
+        intersect(norm$tokens, "mvsusie"),
         norm$methodArgs,
         cfg
     )
@@ -4263,7 +4075,7 @@ setMethod(
             set_names(rep(fromData, 2L), c("z", "n")),
             csHome["coverage"]
         ),
-        "mvsusieR::mvsusie" = .fmMvsusieOwnedArgs(
+        "mvsusieR::mvsusie" = c(
             set_names(rep(fromData, 3L), c("X", "Y", "prior_variance")),
             csHome
         ),
@@ -4280,33 +4092,12 @@ setMethod(
     )
 }
 
-# An mvSuSiE engine's owned arguments: its data, the credible-set bounds, and
-# the unmappable effects, which the method sets (mvsusieInf and mvsusieAsh
-# run them).
-# @noRd
-.fmMvsusieOwnedArgs <- function(fromData, csHome) {
-    c(
-        fromData,
-        csHome,
-        unmappable_effects = str_c(
-            "the method: `mvsusieInf` or `mvsusieAsh` for unmappable ",
-            "effects"
-        )
-    )
-}
-
-# mvsusie_rss's owned arguments: an mvSuSiE engine's (.fmMvsusieOwnedArgs()),
-# with its data, and the LD-reference settings SusieRssParam carries.
+# The summary-statistics engine also takes LD settings from SusieRssParam.
 # @noRd
 .fmMvsusieRssOwnedArgs <- function(fromData, csHome) {
     c(
-        .fmMvsusieOwnedArgs(
-            set_names(
-                rep(fromData, 5L),
-                c("Z", "R", "X", "N", "prior_variance")
-            ),
-            csHome
-        ),
+        set_names(rep(fromData, 5L), c("Z", "R", "X", "N", "prior_variance")),
+        csHome,
         R_finite = "`rFinite` on SusieRssParam",
         R_mismatch = "`rMismatch` on SusieRssParam",
         control = "`control` on SusieRssParam"
@@ -4322,36 +4113,23 @@ setMethod(
 # accept a susie_rss-only name on an individual-level run and then drop it,
 # and mvsusie could not be checked at all, since mvsusie_rss takes `...` and
 # a union containing it accepts anything.
-#
-# A value repeating one the constructor sets itself (`defaults`: mvsusieInf's
-# unmappable_effects, which pecotmr owns) sets nothing, and is dropped before
-# the checks: a record writeConfigToYaml() wrote gives it back. A changed
-# value is refused as owned.
 # @noRd
-.fmMethodOptions <- function(callee, label, engine, extra, defaults = list()) {
-    given <- .fmChangedArgs(extra, defaults)
-    .configRefuseOwned(given, .fmOwnedEngineArgs(callee), label)
+.fmMethodOptions <- function(callee, label, engine, extra) {
+    .configRefuseOwned(extra, .fmOwnedEngineArgs(callee), label)
+    if (is_in(engine, c("mvsusie", "mvsusieRss"))) {
+        .configRefuseUnavailable(
+            extra,
+            c(unmappable_effects = "pecotmr supports only sparse mvSuSiE fits"),
+            label
+        )
+    }
     .newMethodOptions(
         callee,
-        defaults = defaults,
-        extra = given,
+        defaults = list(),
+        extra = extra,
         label = label,
         engine = engine
     )
-}
-
-# The entries of `extra` other than those repeating the value `defaults`
-# gives the same name. An unnamed entry is kept, for the constructor to
-# refuse.
-# @noRd
-.fmChangedArgs <- function(extra, defaults) {
-    keys <- names(extra) %||% rep("", length(extra))
-    extra[!map2_lgl(keys, extra, .fmRepeatsDefault, defaults = defaults)]
-}
-
-# @noRd
-.fmRepeatsDefault <- function(name, value, defaults) {
-    has_name(defaults, name) && identical(value, defaults[[name]])
 }
 
 #' @rdname FineMappingMethodsParam
@@ -4461,19 +4239,10 @@ FineMappingMethodsParam <- function(
 #'   stays checked against both; the exact engine is checked once the run's
 #'   input class is known.
 #'
-#'   Two mvsusieR settings help joint fits of small studies, such as
-#'   ancestry groups of a few dozen samples. \code{unmappable_scale}
-#'   (\code{MvsusieInfOptions}, \code{MvsusieAshOptions} and their
-#'   summary-statistic siblings) learns the size of the unmappable effects
-#'   over all the conditions instead of from each condition's samples: one
-#'   scale with \code{"single"}, or each condition's shrunk toward it with
-#'   \code{"shrink"} (by \code{unmappable_shrinkage} samples), the shape
-#'   being the run's mash prior collapsed over its weights.
-#'   \code{estimate_residual_method = "NIG"} (\code{MvsusieOptions},
-#'   \code{MvsusieRssOptions}) integrates each condition's residual
-#'   variance out of the single effects, as susieR's NIG prior does for one
-#'   trait, which tempers the evidence of a small sample; it takes no
-#'   unmappable effects.
+#'   For small studies, \code{estimate_residual_method = "NIG"} in
+#'   \code{MvsusieOptions} or \code{MvsusieRssOptions} integrates out
+#'   each condition's residual variance when fitting the single effects,
+#'   as susieR's NIG prior does for one trait.
 #'
 #'   mvSuSiE and fSuSiE run with \code{verbose = FALSE} unless their options
 #'   set it: mvsusieR prints a line every iteration, and each reads the
@@ -4496,11 +4265,8 @@ NULL
     list(
         susie = list(SusieOptions, SusieRssOptions),
         susieInf = list(SusieInfOptions, SusieInfRssOptions),
-        susieAsh = list(SusieAshOptions, SusieAshRssOptions),
         ser = list(SerOptions),
         mvsusie = list(MvsusieOptions, MvsusieRssOptions),
-        mvsusieInf = list(MvsusieInfOptions, MvsusieInfRssOptions),
-        mvsusieAsh = list(MvsusieAshOptions, MvsusieAshRssOptions),
         fsusie = list(FsusieOptions)
     )
 }

@@ -253,9 +253,8 @@ setClass("MethodOptions", contains = "SimpleList")
 }
 
 # Fine-mapping stores the callees themselves, so the lookup is direct. A
-# callee may serve several methods (susieR::susie backs susie, susieInf and
-# susieAsh), and GwasSumStats is a summary-statistics class that only the
-# univariate methods accept -- exactly what `gwasAllowed` already records.
+# callee may serve several methods (susieR::susie backs susie and susieInf).
+# Only univariate methods accept GwasSumStats, as recorded by `gwasAllowed`.
 # @noRd
 .fmCalleeInputType <- function(callee) {
     if (!is.character(callee) || length(callee) == 0L) {

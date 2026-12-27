@@ -28,21 +28,6 @@ test_that("as(row, 'GRanges') is the element a collection stores", {
 # adjustPips: renormalize PIPs on a kept subset of variants
 # =============================================================================
 
-test_that("fold fits become fold weights whatever each fold kept", {
-    noFolds <- list(metrics = c(rsq = 0.2))
-    expect_identical(pecotmr:::.cvPayloadFoldWeights(noFolds, "v1"), noFolds)
-    expect_null(pecotmr:::.foldFitWeights(NULL))
-    coef <- matrix(c(0.5, -0.2), 2L, 1L, dimnames = list(c("v1", "v2"), "y"))
-    expect_identical(
-        pecotmr:::.foldFitWeights(list(coef = coef)),
-        c(v1 = 0.5, v2 = -0.2)
-    )
-    expect_identical(
-        pecotmr:::.alignFoldWeights(NULL, c("v1", "v2")),
-        c(NA_real_, NA_real_)
-    )
-})
-
 test_that("adjustPips renormalizes PIPs on a kept FineMappingRow subset", {
     vids <- paste0("chr1:", 1:6, ":A:G")
     entry <- .makeAdjustEntry(vids)
@@ -563,7 +548,7 @@ test_that("adjustPips does not mistake `pip` for the prior `pi`", {
     expect_length(susieFit(adj)[["pip"]], 3L)
 })
 
-test_that("adjustPips refuses an Omega-weighted (susieInf / susieAsh) fit", {
+test_that("adjustPips refuses an Omega-weighted susieInf fit", {
     vids <- paste0("chr1:", 1:4, ":A:G")
     entry <- .makeAdjustEntry(vids)
     fit <- .fmrPartsSusieFit(entry)
@@ -1660,19 +1645,6 @@ test_that("marginal_p out of its place, or without marginal_z, is kept", {
     )
 })
 
-test_that("updateObject() stores a saved collection's topLoci compactly", {
-    res <- .fmr_tlRes(.fmr_fullTl(.fmr_vids(6L)))
-    # As saved before collections stored topLoci compactly.
-    flat <- unlist(res, use.names = FALSE)
-    plain <- pecotmr:::.fmPlainElement(flat)
-    saved <- res
-    attr(saved, "unlistData") <- plain
-    expect_false(methods::is(mcols(unlist(saved))$N, "Rle"))
-    up <- updateObject(saved)
-    expect_identical(up, res)
-    expect_identical(updateObject(up), up)
-})
-
 # ===========================================================================
 # adjustPips: fits this code cannot slice safely
 # ===========================================================================
@@ -1995,8 +1967,8 @@ test_that("posterior columns are left in place when the fit has no alpha", {
 # ---------------------------------------------------------------------------
 
 test_that(".csMethodTag falls back to the fit class when no label survives", {
-    fit <- structure(list(), class = "susieAsh")
-    expect_equal(pecotmr:::.csMethodTag(NULL, fit, "cs_95"), "susie_ash")
+    fit <- structure(list(), class = "susieInf")
+    expect_equal(pecotmr:::.csMethodTag(NULL, fit, "cs_95"), "susie_inf")
     # "_0" means "not in a credible set", so it is filtered out and cannot
     # supply the tag either.
     onlyNull <- data.frame(
@@ -2004,7 +1976,7 @@ test_that(".csMethodTag falls back to the fit class when no label survives", {
         cs_95 = "L1_0",
         stringsAsFactors = FALSE
     )
-    expect_equal(pecotmr:::.csMethodTag(onlyNull, fit, "cs_95"), "susie_ash")
+    expect_equal(pecotmr:::.csMethodTag(onlyNull, fit, "cs_95"), "susie_inf")
     labelled <- data.frame(
         variant_id = "v1",
         cs_95 = "susie_1",

@@ -318,7 +318,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 # method).
 # @noRd
 .twasMethodCapabilities <- list(
-    # NOTE: fine-mapping methods (susie / susieInf / susieAsh / mvsusie /
+    # NOTE: fine-mapping methods (susie / susieInf / mvsusie /
     # fsusie) are NOT listed here. Their availability is governed by
     # .fineMappingMethodCapabilities (the same registry fineMappingPipeline
     # uses) and gated by .twasCheckFineMappingMethods, which delegates
@@ -511,27 +511,10 @@ combineTwasWeights <- function(..., ldReference = NULL) {
     abort(msg)
 }
 
-# Character `methods`: resolve regular tokens via .twasMethodLookup and append
-# empty stub entries for fine-mapping tokens with no learner counterpart (e.g.
-# fsusie) so the downstream gate can produce a method-specific error rather than
-# the generic "unknown method token(s)".
 # @noRd
 .twasNormalizeCharMethods <- function(methods) {
-    expanded <- .twasExpandPresets(methods)
-    fmExtra <- setdiff(
-        intersect(expanded, .twasFineMappingTokens()),
-        .twasKnownMethodLookupNames()
-    )
-    regular <- setdiff(expanded, fmExtra)
-    # Fine-mapping tokens carry no learner arguments of their own, so each
-    # gets an empty stub entry under its `<token>_weights` key.
-    methodList <- c(
-        if (length(regular) > 0L) .twasMethodLookup(regular) else list(),
-        .twasEmptyMethodArgs(str_c(fmExtra, "_weights"))
-    )
-    # Tokens come from the user input (canonical camelCase) -- the snake keys in
-    # methodList are an internal detail of learnTwasWeights.
-    list(tokens = unique(expanded), methodList = methodList)
+    tokens <- unique(.twasExpandPresets(methods))
+    list(tokens = tokens, methodList = .twasMethodLookup(tokens))
 }
 
 # One `methods` entry re-keyed to its canonical name, with the caller's
@@ -571,86 +554,11 @@ combineTwasWeights <- function(..., ldReference = NULL) {
     )
 }
 
-# Canonical (camelCase) tokens known to .twasMethodLookup, for use by
-# .twasNormalizeMethods. Source of truth: the methodMap inside
-# .twasMethodLookup.
-# @noRd
-.twasKnownMethodLookupNames <- function() {
-    c(
-        "susie",
-        "susieAsh",
-        "susieInf",
-        "mrash",
-        "enet",
-        "ridge",
-        "lasso",
-        "bayesR",
-        "bayesL",
-        "bayesA",
-        "bayesB",
-        "bayesC",
-        "bayesN",
-        "dprVb",
-        "dprGibbs",
-        "dprAdaptiveGibbs",
-        "scad",
-        "mcp",
-        "l0learn",
-        "sparsevb",
-        "mvsusie",
-        "mvsusieInf",
-        "mvsusieAsh",
-        "mrmash"
-    )
-}
-
-# Convert a methodList (snake_case keys like `susie_inf_weights`) back to
-# canonical camelCase tokens (susieInf). Falls back to the snake form for
-# unknown keys.
+# Resolve registered weight functions and bare method names.
 # @noRd
 .twasTokensFromMethodList <- function(methodList) {
-    snake <- str_remove(names(methodList), "(_weights|Weights)$")
-    snakeToCanonical <- c(
-        susie = "susie",
-        susie_ash = "susieAsh",
-        susie_inf = "susieInf",
-        susie_ash_inf = "susieAsh",
-        mrash = "mrash",
-        enet = "enet",
-        ridge = "ridge",
-        lasso = "lasso",
-        bayesR = "bayesR",
-        bayesL = "bayesL",
-        bayesA = "bayesA",
-        bayesB = "bayesB",
-        bayesC = "bayesC",
-        bayesN = "bayesN",
-        dprVb = "dprVb",
-        dprGibbs = "dprGibbs",
-        dprAdaptiveGibbs = "dprAdaptiveGibbs",
-        scad = "scad",
-        mcp = "mcp",
-        l0learn = "l0learn",
-        sparsevb = "sparsevb",
-        mvsusie = "mvsusie",
-        mvsusie_inf = "mvsusieInf",
-        mvsusie_ash = "mvsusieAsh",
-        mrmash = "mrmash",
-        prsCs = "prsCs",
-        ldpred2Auto = "ldpred2Auto",
-        ldpred2Grid = "ldpred2Grid",
-        fsusie = "fsusie"
-    )
-    # Every method's own list key too (bayes_r_weights -> bayesR), read off
-    # .twasMethodMap and matched whole: the table above spells the
-    # multi-word tokens only in camelCase, so the keys .twasMethodLookup()
-    # itself writes for them came back as unknown tokens ("bayes_r"), while
-    # a bare snake_case token stays unknown.
-    canonical <- map_chr(
-        snake,
-        .twasCanonicalMethod,
-        snakeToCanonical = snakeToCanonical
-    )
+    canonical <- str_remove(names(methodList), "(_weights|Weights)$")
+    canonical[canonical == "susie_inf"] <- "susieInf"
     fromMap <- set_names(names(.twasMethodMap), map_chr(.twasMethodMap, "fn"))
     hit <- is_in(names(methodList), names(fromMap))
     canonical[hit] <- fromMap[names(methodList)[hit]]
@@ -761,33 +669,12 @@ combineTwasWeights <- function(..., ldReference = NULL) {
         rssFitArg = "susieInfRssFit",
         methodKey = "susie_inf_weights"
     ),
-    susieAsh = list(
-        weightFn = "susieAshWeights",
-        rssWeightFn = "susieAshRssWeights",
-        fitArg = "susieAshFit",
-        rssFitArg = "susieAshRssFit",
-        methodKey = "susie_ash_weights"
-    ),
     mvsusie = list(
         weightFn = "mvsusieWeights",
         rssWeightFn = "mvsusieRssWeights",
         fitArg = "mvsusieFit",
         rssFitArg = "mvsusieRssFit",
         methodKey = "mvsusie_weights"
-    ),
-    mvsusieInf = list(
-        weightFn = "mvsusieInfWeights",
-        rssWeightFn = "mvsusieInfRssWeights",
-        fitArg = "mvsusieInfFit",
-        rssFitArg = "mvsusieInfRssFit",
-        methodKey = "mvsusie_inf_weights"
-    ),
-    mvsusieAsh = list(
-        weightFn = "mvsusieAshWeights",
-        rssWeightFn = "mvsusieAshRssWeights",
-        fitArg = "mvsusieAshFit",
-        rssFitArg = "mvsusieAshRssFit",
-        methodKey = "mvsusie_ash_weights"
     ),
     fsusie = list(
         weightFn = "fsusieWeights",
@@ -818,16 +705,11 @@ combineTwasWeights <- function(..., ldReference = NULL) {
     keep(.twasFineMappingTokens(), .twasTokenPresentIn, methods = methods)
 }
 
-# The spellings one canonical token may appear under: itself, its camelCase
-# form, and its snake_case form -- all lowercased for comparison.
+# Match canonical and snake_case names without regard to case.
 # @noRd
 .twasSpellingCandidates <- function(canonical) {
     str_to_lower(c(
         canonical,
-        str_c(
-            str_to_lower(str_sub(canonical, 1L, 1L)),
-            str_sub(canonical, 2L)
-        ),
         str_replace_all(canonical, "([A-Z])", "_\\1")
     ))
 }
@@ -837,7 +719,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
     any(is_in(methods, .twasSpellingCandidates(canonical)))
 }
 
-# Reject fine-mapping methods (susie / susieInf / susieAsh / mvsusie /
+# Reject fine-mapping methods (susie / susieInf / mvsusie /
 # fsusie) when no fine-mapping result is supplied. twasWeightsPipeline is
 # not allowed to re-fit fine-mapping models from scratch; users must run
 # fineMappingPipeline() first and pass the result via `fineMappingResult`.
@@ -1098,7 +980,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
         return(list())
     }
     assertClass(fineMappingResult, "FineMappingResultBase")
-    tokens <- .twasFmFitTokens()
+    tokens <- names(.twasFineMappingMethodAdapters)
     found <- compact(set_names(
         map(
             tokens,
@@ -1116,12 +998,6 @@ combineTwasWeights <- function(..., ldReference = NULL) {
     if (length(found) == 0L) list() else found
 }
 
-# The fine-mapping methods whose fits TWAS reads its weights off.
-# @noRd
-.twasFmFitTokens <- function() {
-    c("susie", "susieInf", "susieAsh", .fmMvsusieTokens(), "fsusie")
-}
-
 # The variants each of `tokens`' fits of .twasFineMappingFits() was made on,
 # in the fit's order, by token (.twasFitIdsForToken()); a token whose fit
 # does not say is left out.
@@ -1132,7 +1008,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
     context,
     trait,
     joint = .noJointKey(),
-    tokens = .twasFmFitTokens()
+    tokens = names(.twasFineMappingMethodAdapters)
 ) {
     if (is.null(fineMappingResult) || length(tokens) == 0L) {
         return(list())
@@ -1230,7 +1106,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 
 # Locate a fine-mapping fit for one (study, context, trait, token) tuple.
 # Used by the QtlSumStats sumstat dispatcher to pass the precomputed fit
-# into susieRssWeights / susieInfRssWeights / susieAshRssWeights /
+# into susieRssWeights / susieInfRssWeights /
 # mvsusieRssWeights via their respective *Fit arguments.
 # @noRd
 .twasFineMappingFitFor <- function(
@@ -1345,7 +1221,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'
 #' Method-restriction rules (enforced):
 #' \itemize{
-#'   \item \code{mr.mash}, \code{mvsusie}, \code{mvsusieInf} and
+#'   \item \code{mr.mash}, \code{mvsusie} and
 #'         \code{fsusie} are grouped across conditions as
 #'         \code{\link{fineMappingPipeline}} groups them, by
 #'         \code{jointSpecification}, which they need: without one the run
@@ -1378,7 +1254,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #' fits, the reference of the input row(s) for RSS-derived fits.
 #'
 #' Optionally a \code{QtlFineMappingResult} may be supplied as a source of
-#' pre-fit SuSiE / SuSiE-inf / SuSiE-ash objects; their stored fits are passed
+#' pre-fit SuSiE / SuSiE-inf objects; their stored fits are passed
 #' through to \code{learnTwasWeights} / the RSS sub-pipelines via the
 #' \code{fittedModels} slot, avoiding a re-fit.
 #'
@@ -1410,7 +1286,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   \code{c("lasso", "prsCs", "dprGibbs")}, which there run lassosum, PRS-CS
 #'   and SDPR; the fine-mapping methods are not in it, and are requested by
 #'   name together with a \code{fineMappingResult}. A
-#'   multivariate method (\code{mrmash}, \code{mvsusie}, \code{mvsusieInf},
+#'   multivariate method (\code{mrmash}, \code{mvsusie},
 #'   \code{fsusie}) fits the groups \code{jointSpecification} makes and any
 #'   other method each (context, trait) alone, so the two kinds can be
 #'   requested at once.
@@ -1493,9 +1369,8 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   concatenates the ranges' genotypes into one joint fit. Ignored for a
 #'   single-range / cis request.
 #' @param jointSpecification Optional joint-fit specification saying which
-#'   axes the joint methods -- \code{mrmash}, \code{mvsusie},
-#'   \code{mvsusieInf} and \code{fsusie} -- group conditions across. It
-#'   means what it means to
+#'   axes the joint methods \code{mrmash}, \code{mvsusie} and
+#'   \code{fsusie} group conditions across. It has the same meaning as in
 #'   \code{\link{fineMappingPipeline}}, so a run groups conditions exactly as
 #'   a fine-mapping run given the same specification and selection did. When
 #'   NULL (the default) every method is fitted one (study, context, trait) at
@@ -1508,7 +1383,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   listed values, each of which must exist in \code{data}. A list-form
 #'   spec always goes inside the outer list, even on its own. Other methods
 #'   run per (study, context, trait) as usual. \code{mrmash} is fitted on
-#'   each group; \code{mvsusie}, \code{mvsusieInf} and \code{fsusie} are
+#'   each group; \code{mvsusie} and \code{fsusie} are
 #'   read off \code{fineMappingResult}'s fit over exactly the group's
 #'   conditions, each
 #'   condition's own column of it, and a group the result holds no such fit
@@ -1521,15 +1396,14 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   (context, trait) two or more of them carry, and a composed spec
 #'   including \code{"study"} one group per value of the axes it leaves out
 #'   (each trait for \code{c("study", "context")}). On those groups it reads
-#'   the mvSuSiE methods off the fine-mapping fits (no genotype is read) and
-#'   fits
+#'   mvSuSiE weights from the fine-mapping fits and fits
 #'   \code{mrmash}, each condition on its own samples (mr.mash's
 #'   \code{missing_y_method = "approximate"}); the penalized methods fit
 #'   them as described below. The summary-statistics studies are fitted as
 #'   well. On summary statistics a group along a coupled axis also fits the
 #'   penalized methods under the penalty on the difference between their
 #'   effects (see \code{coupling}), each condition against its study's LD
-#'   reference, and \code{mrmash} and the mvSuSiE methods
+#'   reference, and \code{mrmash} and \code{mvsusie}
 #'   take each study's own reference too (see \code{\link{mrmashRssWeights}}
 #'   and \code{\link{mvsusieRssWeights}}).
 #'   On individual-level data, \code{bayesC} and \code{bayesN} on
@@ -1578,12 +1452,16 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   statistics do. Within a study the groups keep every sample some
 #'   condition observes unless \code{completeSamples = TRUE}.
 #' @param fineMappingResult Optional \code{QtlFineMappingResult}. When supplied,
-#'   its SuSiE / SuSiE-inf / SuSiE-ash trimmed fits for the matching (study,
+#'   its SuSiE / SuSiE-inf trimmed fits for the matching (study,
 #'   context, trait) tuples are injected into \code{learnTwasWeights} via
 #'   \code{fittedModels} so SuSiE-family weight methods reuse the prior fit
 #'   instead of refitting. Its fits and cross-validation are reused whole,
 #'   so a row narrowed since its fit warns (condition class
-#'   \code{pecotmrFitCoverage}). Each lookup reads the fits of the group it
+#'   \code{pecotmrFitCoverage}). When reusing individual-level weights or
+#'   fold predictions alongside a new genotype block, TWAS checks that the
+#'   recorded scale matches this run's \code{scaleResiduals}. Use the same
+#'   \code{\link{ResidualizationParam}} in both pipelines.
+#'   Each lookup reads the fits of the group it
 #'   means: a method fitted per tuple reads the tuple's own fit, a joint
 #'   method its group's (see \code{jointSpecification}), never a fit of the
 #'   tuple in another joint group. On a \code{MultiStudyQtlDataset} whose
@@ -1595,9 +1473,8 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   \code{jointStudies}.
 #' @param twasWeights Optional \code{\link{TwasWeights}} resume cache. For each
 #'   requested \code{(study, context, trait, method)} entry already present in
-#'   this collection, the cached entry is copied through and the
-#'   corresponding weight fit is skipped. Only the un-cached methods are fit;
-#'   the cached and fresh entries are combined in the returned collection.
+#'   this collection, the cached entry is reused if its genotype scale
+#'   matches the current run. Other entries are refitted.
 #'   Per-entry matching mirrors the \code{fineMappingResult} cache in
 #'   \code{\link{fineMappingPipeline}}. A joint method (\code{mvsusie},
 #'   \code{mr.mash}) fits a group of conditions together, so its group is
@@ -1643,7 +1520,7 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   posterior summaries, without any copy of \code{X} unless \code{retainX}
 #'   asks for it. Every other method keeps its fit whole or not at all, except
 #'   the fine-mapping methods (\code{susie}, \code{susieInf},
-#'   \code{susieAsh}, \code{mvsusie}, \code{mvsusieInf}, \code{fsusie}),
+#'   \code{mvsusie}, \code{fsusie}),
 #'   whose rows keep none:
 #'   their weights come from the \code{fineMappingResult}'s fit, which is where
 #'   \code{ctwasPipeline()} reads it. Requesting \code{"full"} for a run where
@@ -4613,16 +4490,16 @@ setMethod(
 # fine-mapping row, holding that row's column of the fit's weights. No
 # genotype is read.
 
-# One TWAS row per row of each mvSuSiE method's (`tokens`) fit over each of
+# One TWAS row per row of the mvSuSiE fit over each of
 # the study-axis groups `groups` (condition tables), stopping on a group the
 # fine-mapping result holds no fit over exactly (.twasRequireFmGroup()); NULL
 # for no rows. The rows are built by the joint engine's record builder, as a
 # joint fit's are.
 # @noRd
-.twasAcrossStudyWeights <- function(groups, cfg, tokens) {
+.twasAcrossStudyWeights <- function(groups, cfg) {
     fm <- cfg$fineMappingResult
     rows <- list_c(
-        map(tokens, .twasStudyTokenRows, groups = groups, fm = fm),
+        map(groups, .twasStudyGroupRows, fm = fm),
         ptype = integer()
     )
     read <- list(
@@ -4633,21 +4510,12 @@ setMethod(
     .buildJointResult(TwasWeights, compact(records))
 }
 
-# The rows of `token`'s fits over the study-axis groups `groups`.
+# The rows of the mvSuSiE fit over exactly group `cond`'s studies.
 # @noRd
-.twasStudyTokenRows <- function(token, groups, fm) {
-    list_c(
-        map(groups, .twasStudyGroupRows, fm = fm, token = token),
-        ptype = integer()
-    )
-}
-
-# The rows of `token`'s fit over exactly group `cond`'s studies.
-# @noRd
-.twasStudyGroupRows <- function(cond, fm, token) {
+.twasStudyGroupRows <- function(cond, fm) {
     joint <- .jointKeyOfConditions(cond)
-    .twasRequireFmGroup(fm, cond, joint, token)
-    .twasFmConditionRows(fm, token, cond, joint)
+    .twasRequireFmGroup(fm, cond, joint, "mvsusie")
+    .twasFmConditionRows(fm, "mvsusie", cond, joint)
 }
 
 # The groups the study-axis specs `studySpecs` make of the individual-level
@@ -6200,12 +6068,6 @@ ensembleWeights <- function(
     )
 }
 
-# Canonical method name for a snake_case token (identity when not in the table).
-# @noRd
-.twasCanonicalMethod <- function(s, snakeToCanonical) {
-    if (!is.na(snakeToCanonical[s])) snakeToCanonical[[s]] else s
-}
-
 # Capability violation (if any) for one method token against the input kind.
 # @noRd
 .twasTokenViolation <- function(tk, caps, inputKind) {
@@ -6509,12 +6371,13 @@ setClass(
 #'   samples or statistics. Another study's fit across studies saw this
 #'   study's data, so it is left out. The rows carry \code{jointStudies}.
 #'   Default \code{FALSE}.
-#' @param transferScale The scale another study's weights are carried to a
-#'   study on, with \code{acrossStudies}: \code{"perSd"} (the default), as
-#'   fitted, per standard deviation of each study's genotypes;
-#'   \code{"perAllele"}, per allele, each weight rescaled by the ratio of the
-#'   two studies' genotype standard deviations, which needs every study's
-#'   allele frequencies.
+#' @param transferScale With \code{acrossStudies}, carry effects between
+#'   studies per genotype standard deviation (\code{"perSd"}, the default)
+#'   or per allele (\code{"perAllele"}). For standardized genotypes,
+#'   \code{"perAllele"} multiplies each weight by the target genotype SD
+#'   divided by the source genotype SD. With \code{scaleResiduals = FALSE},
+#'   weights are already per allele and \code{"perSd"} uses the inverse
+#'   ratio. Both conversions use the studies' allele frequencies.
 #' @return A \code{EnsembleParam} object, a \code{\link{MethodParam}}.
 #' @seealso \code{\link{CrossValidationParam}}
 #' @examples

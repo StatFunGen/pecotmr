@@ -746,37 +746,3 @@ test_that("TwasWeights keeps each CV partition once; its rows get it back", {
     expect_null(names(tw$cvResult[[1L]]$predictions))
     expect_identical(.cvp_cvOf(tw, "enet"), .cvp_twas())
 })
-
-# Row `i`'s CV as the collection hands it out.
-.cvp_rowCv <- function(i, x) {
-    cvResult(pecotmr:::.collectionEntry(x, i))
-}
-
-test_that("updateObject() keeps a saved collection's CV partitions once", {
-    fmr <- .cvp_fmr()
-    tw <- TwasWeights(
-        studyName = "S",
-        context = "C",
-        trait = "T",
-        method = "lasso",
-        entry = list(
-            TwasWeightsRow("chr1:100:A:G", 0.1, cvResult = .cvp_twas())
-        )
-    )
-    # As saved before rows shared their partitions: each row's own, in full,
-    # and no key or dictionary. A TwasWeights was then saved one row per
-    # method, which already holds each row's full cvResult.
-    full <- map(seq_along(fmr), .cvp_rowCv, x = fmr)
-    savedFmr <- fmr
-    savedFmr$cvPartition <- NULL
-    savedFmr$cvResult <- S4Vectors::SimpleList(full)
-    attr(savedFmr, "cvPartition") <- NULL
-    expect_identical(map(seq_along(savedFmr), .cvp_rowCv, x = savedFmr), full)
-    savedTw <- .savedTwasPerMethod(tw)
-    attr(savedTw, "cvPartition") <- NULL
-    for (case in list(list(fmr, savedFmr), list(tw, savedTw))) {
-        up <- updateObject(case[[2L]])
-        expect_identical(up, case[[1L]])
-        expect_identical(updateObject(up), up)
-    }
-})

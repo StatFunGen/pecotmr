@@ -355,12 +355,11 @@ setMethod(
         if (identical(token, "fsusie")) {
             return(.jointFitFsusie(group, Xc, Yc, nCond, cfg, args))
         }
-        if (!is_in(token, .fmMvsusieTokens())) {
+        if (!identical(token, "mvsusie")) {
             msg <- glue(
                 "fitJointGroup(IndividualJointGroup, FmJointPipeline): ",
                 "unsupported token '{token}' ",
-                "(expected 'mvsusie', 'mvsusieInf', 'mvsusieAsh' or ",
-                "'fsusie')."
+                "(expected 'mvsusie' or 'fsusie')."
             )
             abort(msg)
         }
@@ -512,9 +511,8 @@ setMethod(
     e
 }
 
-# mvSuSiE (`token`: mvsusie, mvsusieInf or mvsusieAsh) joint fit: SER
-# pre-screen the conditions, fit the survivors, then emit one per-context
-# entry per ORIGINAL condition (NULL for screened-out columns).
+# Screen the conditions, fit mvSuSiE to the survivors, then emit one
+# entry per original condition (NULL for screened-out columns).
 # @noRd
 .jointFitMvsusie <- function(group, Xc, Yc, nCond, cfg, args, token) {
     ddCut <- if (is.null(cfg$dataDrivenPriorWeightsCutoff)) {
@@ -668,31 +666,10 @@ setMethod(
             prior_variance = mvPrior$priorVariance,
             coverage = cfg$credibleSetParam$coverage
         ),
-        compact(list(
-            residual_variance = mvPrior$residualVariance,
-            unmappable_prior = .fmAshThetaPrior(
-                token,
-                mvPrior,
-                colnames(Ys),
-                .mrmashComputeSumstats(
-                    Xc,
-                    Ys,
-                    standardize = TRUE,
-                    threads = 1L
-                ),
-                args$methodArgs[[token]],
-                .residualSd(mvPrior$residualVariance, Ys)
-            ),
-            unmappable_variance = .fmUnmappableShape(
-                token,
-                mvPrior,
-                colnames(Ys),
-                args$methodArgs[[token]]
-            )
-        ))
+        compact(list(residual_variance = mvPrior$residualVariance))
     )
     fitArgs <- .fmMergeUserArgs(mvBaseArgs, args$methodArgs[[token]])
-    fitMvsusieArgs <- .fmMvsusieSplitArgs(token, fitMvsusie, fitArgs)
+    fitMvsusieArgs <- .splitMethodArgs(fitMvsusie, fitArgs)
     exec(fitMvsusie, !!!fitMvsusieArgs) |>
         .setFinemappingFitClass(token)
 }
@@ -811,11 +788,10 @@ setMethod(
                 "fsusie has no RSS variant; it requires individual-level input."
             )
         }
-        if (!is_in(token, .fmMvsusieTokens())) {
+        if (!identical(token, "mvsusie")) {
             msg <- glue(
                 "fitJointGroup(SumStatsJointGroup, FmJointPipeline): ",
-                "unsupported token '{token}' (expected 'mvsusie', ",
-                "'mvsusieInf' or 'mvsusieAsh')."
+                "unsupported token '{token}' (expected 'mvsusie')."
             )
             abort(msg)
         }
@@ -946,12 +922,12 @@ setMethod(
     rssParam <- .jointRssParam(cfg)
     fitLd <- .jointRssFitLd(group, ld, rssParam)
     fitArgs <- .fmMergeUserArgs(
-        .jointMvsusieRssArgs(group, ld, fitLd, cfg, args, token),
+        .jointMvsusieRssArgs(group, ld, fitLd, cfg, args),
         args$methodArgs[[token]]
     )
     fit <- .rssQuietMissingZ(exec(
         .fitMvsusieRss,
-        !!!.fmMvsusieSplitArgs(token, fitMvsusieRss, fitArgs, rss = TRUE),
+        !!!.splitMethodArgs(fitMvsusieRss, fitArgs),
         rssArgs = .jointRssArgs(group, rssParam)
     ))
     fitClass <- str_c(token, "Rss")
@@ -972,13 +948,12 @@ setMethod(
 # `h2`, the residual variance is each condition's 1 - h2, as SuSiE-RSS's,
 # which mvsusie_rss gives those correlations; without it, varY's.
 # @noRd
-.jointMvsusieRssArgs <- function(group, ld, fitLd, cfg, args, token) {
+.jointMvsusieRssArgs <- function(group, ld, fitLd, cfg, args) {
     mvPrior <- .jointMvsusieRssPrior(group, cfg, args)
     residual <- .rssMaskBetweenRefs(mvPrior$residualVariance, ld$group)
     residualVariance <- .rssResidualVariances(
         .jointRssH2(group, ld, cfg$h2, "fitJointGroup(SumStatsJointGroup)")
     )
-    stat <- .rssCarriedStat(.jointRssStat(group), ld)
     list(
         Z = .rssFitZ(.jointRssStat(group), ld),
         N = ld$n %||% as.numeric(stats::median(.jgN(group))),
@@ -990,21 +965,7 @@ setMethod(
             X = fitLd$X,
             sample_groups = ld$group,
             residual_variance = residualVariance,
-            varY = residual,
-            unmappable_prior = .fmAshThetaPrior(
-                token,
-                mvPrior,
-                colnames(.jgZ(group)),
-                .mrmashRssStats(stat),
-                args$methodArgs[[token]],
-                .residualSd(residualVariance)
-            ),
-            unmappable_variance = .fmUnmappableShape(
-                token,
-                mvPrior,
-                colnames(.jgZ(group)),
-                args$methodArgs[[token]]
-            )
+            varY = residual
         )))
 }
 
@@ -2220,10 +2181,10 @@ setMethod(
 .jointTwasRssWeights <- function(group, cfg, args, token) {
     mode <- .jointTwasGroupMode(token, .jgConditions(group), cfg, "sumstat")
     coupled <- is_in(mode %||% "own", c("coupled", "grouped"))
-    if (!coupled && !is_in(token, c("mrmash", .fmMvsusieTokens()))) {
+    if (!coupled && !is_in(token, c("mrmash", "mvsusie"))) {
         # Refused before the fit, which only warns: a group of studies on
         # their own references is no group for a fit taking one LD matrix.
-        # mr.mash and the mvSuSiE methods take one per condition.
+        # mr.mash and mvSuSiE take one per condition.
         .jgOneLdRef(group, token)
     }
     try_fetch(
@@ -2256,7 +2217,7 @@ setMethod(
         return(NULL)
     }
     # The group's LD reference: one, as .jointTwasRssWeights() required, or,
-    # for the mvSuSiE methods, possibly one per condition.
+    # for mvSuSiE, possibly one per condition.
     callArgs <- set_names(
         list(
             .jointRssStat(group),
@@ -3824,7 +3785,8 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     }
     cfg <- .jpConfig(pipeline)
     cond <- .jgConditions(g)
-    groupFmArgs <- .twasGroupFmArgs(args, cond, tokens)
+    standardized <- if (is(g, "IndividualJointGroup")) cfg$standardized
+    groupFmArgs <- .twasGroupFmArgs(args, cond, tokens, standardized)
     out <- list_assign(args, !!!groupFmArgs)
     cv <- cfg$crossValidationParam %||% list()
     cvF <- cv$folds %||% 0L
@@ -3849,13 +3811,16 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
 # condition reads that condition's own fits. Empty when the caller supplied no
 # fine-mapping result.
 # @noRd
-.twasGroupFmArgs <- function(args, cond, tokens) {
+.twasGroupFmArgs <- function(args, cond, tokens, standardized) {
     fmRes <- args$fineMappingResult
     if (is.null(fmRes)) {
         return(list())
     }
     joint <- .jointKeyOfConditions(cond)
     .twasRequireFmGroup(fmRes, cond, joint, tokens)
+    if (!is.null(standardized) && !is.null(fmRes$standardized)) {
+        .twasCheckFmScale(fmRes, cond, joint, tokens, standardized)
+    }
     nR <- if (is.null(args$nRegions)) 1L else args$nRegions
     bi <- if (is.null(args$regionIndex)) 1L else args$regionIndex
     af <- .twasFineMappingFits(
@@ -3882,6 +3847,30 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
         fineMappingCv = .twasGroupFmCv(fmRes, cond, joint),
         fmColumns = .twasGroupFmColumns(fmRes, cond, joint, names(af))
     )
+}
+
+# TWAS reuses both full-data weights and fold predictions. Check the scale
+# of the rows it reads, including CV-only rows, leaving unrecorded scales
+# and unrelated methods or groups alone.
+# @noRd
+.twasCheckFmScale <- function(fmRes, cond, joint, tokens, standardized) {
+    for (token in intersect(tokens, .twasFineMappingTokens())) {
+        rows <- .twasFmConditionRows(fmRes, token, cond, joint)
+        if (any(fmRes$standardized[rows] != standardized, na.rm = TRUE)) {
+            abort(c(
+                glue(
+                    "twasWeightsPipeline: the '{token}' fine-mapping result ",
+                    "for {.twasConditionsLabel(cond)} used scaleResiduals = ",
+                    "{!standardized}, but this run uses {standardized}."
+                ),
+                i = str_c(
+                    "Use the same ResidualizationParam(scaleResiduals = ) ",
+                    "in fineMappingPipeline() and twasWeightsPipeline()."
+                )
+            ))
+        }
+    }
+    invisible(NULL)
 }
 
 # Fine-mapping and TWAS group conditions alike, so a group reads a joint
@@ -4750,7 +4739,16 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
         token = token,
         joint = .jointKeyOfConditions(cond)
     )
-    if (any(map_lgl(cached, is.null))) NULL else cached
+    if (any(map_lgl(cached, is.null))) {
+        return(NULL)
+    }
+    if (is(pipeline, "TwasJointPipeline")) {
+        scale <- .jpConfig(pipeline)$standardized
+        if (!is.null(scale) && any(map_lgl(cached, weightStandardized) != scale)) {
+            return(NULL)
+        }
+    }
+    cached
 }
 
 # SR-TWAS ensemble LAYER (twas only): combine a group's per-method per-condition
@@ -4948,7 +4946,8 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
         set_names(as.numeric(w), .rowVariantIds(e))[colnames(X)],
         .jgAf(group),
         c(k, r),
-        scale
+        scale,
+        standardized = .rowStandardized(e)
     )
     varying <- .nonzeroVarColumns(X[observed, , drop = FALSE])
     used <- replace(carried, !varying | is.na(carried), 0)
@@ -4962,21 +4961,24 @@ setMethod("construct", "TwasJointPipeline", function(pipeline, records) {
     )
 }
 
-# Weights `w` of study `pair[1]` carried to study `pair[2]`'s genotypes: as
-# they are per SD ("perSd"), or per allele ("perAllele"), each scaled by the
-# ratio of the target's genotype SD to the source's, sqrt(2 p (1 - p)) from
-# the studies' allele frequencies `af` (variants x studies), and 0 where the
-# source's is 0 or unknown.
+# Carry study pair[1]'s weights to pair[2], keeping the effect per SD or per
+# allele. The two studies use the same genotype units. Preserving a per-allele
+# effect on standardized X multiplies by target SD / source SD, preserving a
+# per-SD effect on unscaled X by the inverse. Skip an unavailable conversion.
 # @noRd
-.twasTransferWeights <- function(w, af, pair, scale) {
-    if (!identical(scale, "perAllele")) {
+.twasTransferWeights <- function(w, af, pair, scale, standardized) {
+    if (standardized == identical(scale, "perSd")) {
         return(w)
+    }
+    if (!standardized) {
+        pair <- rev(pair)
     }
     sdFrom <- sqrt(
         2 * af[names(w), pair[[1L]]] * (1 - af[names(w), pair[[1L]]])
     )
     sdTo <- sqrt(2 * af[names(w), pair[[2L]]] * (1 - af[names(w), pair[[2L]]]))
-    w * if_else(is.finite(sdFrom) & sdFrom > 0, sdTo / sdFrom, 0)
+    valid <- is.finite(sdFrom) & sdFrom > 0 & is.finite(sdTo)
+    w * if_else(valid, sdTo / sdFrom, 0)
 }
 
 # SR-TWAS ensemble entry for one condition: combine the R^2-passing methods

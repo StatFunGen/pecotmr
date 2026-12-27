@@ -93,12 +93,11 @@ A list with the following components:
 \itemize{
   \item `samplePartition`: A dataframe showing the sample partitioning used
   in the cross-validation.
-  \item `prediction`: A list of matrices with predicted Y values for each
-  method and fold.
-  \item `metrics`: A matrix with rows representing methods and columns for
-  various metrics:
+  \item `prediction`: Held-out genetic scores \eqn{Xw} by method, without an intercept.
+  \item `performance`: One matrix per method, with outcomes in rows and
+  metrics in columns:
     \itemize{
-      \item `corr`: Pearson's correlation between predicated and observed
+      \item `corr`: Pearson's correlation between predicted and observed
       values.
       \item `adj_rsq`: Adjusted R-squared value (which indicates the
       proportion of variance explained by the model) that accounts for the

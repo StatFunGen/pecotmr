@@ -58,7 +58,7 @@ test_that("scadWeights / mcpWeights forward penalty and nfolds to cv.ncvreg", {
     expect_equal(captured$nfolds, 9)
 })
 
-test_that("l0learnWeights forwards penalty to L0Learn::L0Learn.cvfit", {
+test_that("L0Learn without an intercept forwards penalty and folds to cvfit", {
     skip_if_not_installed("L0Learn")
     set.seed(42)
     X <- matrix(rnorm(50), nrow = 10)
@@ -72,11 +72,12 @@ test_that("l0learnWeights forwards penalty to L0Learn::L0Learn.cvfit", {
         },
         .package = "L0Learn"
     )
-    expect_error(l0learnWeights(X, y), "STOP_AFTER_CAPTURE")
+    opts <- L0learnOptions(intercept = FALSE)
+    expect_error(l0learnWeights(X, y, methodArgs = opts), "STOP_AFTER_CAPTURE")
     expect_equal(captured$penalty, "L0")
 
     expect_error(
-        l0learnWeights(X, y, penalty = "L0L2", nFolds = 8),
+        l0learnWeights(X, y, penalty = "L0L2", nFolds = 8, methodArgs = opts),
         "STOP_AFTER_CAPTURE"
     )
     expect_equal(captured$penalty, "L0L2")

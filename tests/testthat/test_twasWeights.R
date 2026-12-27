@@ -2032,9 +2032,7 @@ test_that("learnTwasWeights refuses a susie token with no fit", {
         )),
         "never run fine-mapping themselves"
     )
-    # The susie + susieInf pair is refused too, naming both: the chained
-    # susieInf -> susie fit lives in fineMappingPipeline(), and
-    # fitSusieInfThenSusie() itself is covered in test_fineMappingWrappers.R.
+    # Only fineMappingPipeline() chains SuSiE-inf and SuSiE.
     expect_error(
         learnTwasWeights(
             X,
@@ -2685,75 +2683,15 @@ test_that("cvResult() and methodFits() of a narrowed row warn", {
     expect_no_warning(cvResult(endoapply(bare, utils::head, 2L)))
 })
 
-test_that("updateObject() folds a saved per-method collection by gene", {
-    tw <- .tw_collection(list(
-        TwasWeightsRow(.tw_ids, c(0.1, 0.2, 0.3), .tw_fit, list(r2 = 0.4))
-    ))
-    saved <- .savedTwasPerMethod(
-        tw,
-        extra = list(fitVariants = IRanges::CharacterList(list(.tw_ids)))
-    )
-    up <- updateObject(saved)
-    expect_false(is_in("fitVariants", colnames(mcols(up))))
-    expect_identical(up, tw)
-    # A current collection is left as it is.
+test_that("updateObject() preserves a current TWAS collection", {
+    tw <- .tw_collection(list(TwasWeightsRow(.tw_ids, c(0.1, 0.2, 0.3))))
     expect_identical(updateObject(tw), tw)
     expect_message(updateObject(tw, verbose = TRUE), "TwasWeights")
-})
-
-test_that("updateObject() drops the variant ids saved weights carry", {
-    # Rows stored every weight named by its variant id -- a third copy of
-    # every id, and most of the weight column's size. The accessors name them
-    # on the way out instead.
-    data(twasWeightsExample, envir = environment())
-    saved <- .savedTwasPerMethod(twasWeightsExample, named = TRUE)
-    up <- updateObject(saved)
-    expect_identical(up, twasWeightsExample)
-    expect_lt(
-        length(serialize(up, NULL)),
-        length(serialize(saved, NULL))
-    )
-})
-
-test_that("updateObject() folds a saved collection held in its old slot", {
-    # Folding reads the LD references, so it runs once the saved `ldSketch`
-    # slot has been brought up to date.
-    tw <- .tw_collection(list(TwasWeightsRow(.tw_ids, c(0.1, 0.2, 0.3))))
-    saved <- .savedWithLdSketch(.savedTwasPerMethod(tw, named = TRUE), NULL)
-    up <- updateObject(saved)
-    expect_true(validObject(up))
-    expect_identical(up, tw)
-    expect_identical(updateObject(up), up)
-})
-
-test_that("updateObject() drops saved fit variants and keys LD rows at once", {
-    tw <- .tw_collection(list(
-        TwasWeightsRow(.tw_ids, c(0.1, 0.2, 0.3), cvResult = list(r2 = 0.4))
-    ))
-    saved <- .savedTwasPerMethod(
-        tw,
-        extra = list(fitVariants = IRanges::CharacterList(list(.tw_ids)))
-    )
-    up <- updateObject(.savedWithLdSketch(saved, NULL))
-    expect_true(validObject(up))
-    expect_false(is_in("fitVariants", colnames(mcols(up))))
-    expect_identical(ldReference(up), list())
-    expect_true(is.na(up$ldReference))
-    expect_identical(updateObject(up), up)
 })
 
 # ===========================================================================
 # estimateSparsity
 # ===========================================================================
-
-test_that("estimateSparsity: legacy list input reads attr(.,'fit')$pi", {
-    # Build a weight result that mimics learnTwasWeights keeping its fits:
-    # element name carries the `_weights` suffix; attr 'fit' carries an mr.ash
-    # object whose pi[1] is the spike weight.
-    fake_w <- structure(c(0.1, 0, 0.3), fit = list(pi = c(0.6, 0.2, 0.2)))
-    weightResults <- list(mrash_weights = fake_w)
-    expect_equal(estimateSparsity(weightResults), 1 - 0.6, tolerance = 1e-12)
-})
 
 test_that("estimateSparsity reads a TwasWeights collection's mrash entry", {
     entry <- TwasWeightsRow(
@@ -2802,20 +2740,6 @@ test_that("estimateSparsity errors on an mrash entry without fit$pi", {
     )
     expect_error(
         estimateSparsity(tw),
-        "mr.ash fit object not found"
-    )
-})
-
-test_that("estimateSparsity: legacy list input without mrash_weights errors", {
-    expect_error(
-        estimateSparsity(list(lasso = c(0.1, 0.2))),
-        "'mrash_weights'.*not found"
-    )
-})
-
-test_that("estimateSparsity: legacy list input without fit attr errors", {
-    expect_error(
-        estimateSparsity(list(mrash_weights = c(0.1, 0.2))),
         "mr.ash fit object not found"
     )
 })
@@ -3013,58 +2937,6 @@ test_that("per-fold fits are stored once and read back in place", {
         list(fold_1 = list(w0 = 0.5), fold_2 = list(w0 = 0.6))
     )
     expect_identical(names(cv), c("predictions", "metrics", "foldFits"))
-})
-
-# `x` as saved one row per gene before rows shared their fits: each method's
-# fit in its row's `fits` cell, the per-fold fits inside its cvResult, no
-# `foldFits` column and no dictionary.
-.tw_savedInlineFits <- function(x) {
-    md <- S4Vectors::mcols(x, use.names = FALSE)
-    cells <- .twasCells(x)
-    k <- list_c(map(lengths(md$methods), seq_len))
-    md$fits <- .tw_byRow(
-        map2(cells$row, k, .tw_inlineFit, x = x, md = md),
-        cells$row,
-        md$methods
-    )
-    md$cvResult <- .tw_byRow(
-        map2(cells$row, k, .tw_inlineCv, x = x, md = md),
-        cells$row,
-        md$methods
-    )
-    md$foldFits <- NULL
-    saved <- x
-    attr(saved, "elementMetadata") <- md
-    attr(saved, "fits") <- NULL
-    saved
-}
-
-# Per-cell values regrouped into per-row lists named by method.
-.tw_byRow <- function(values, rows, methods) {
-    S4Vectors::SimpleList(map2(
-        unname(split(values, rows)),
-        as.list(methods),
-        set_names
-    ))
-}
-
-.tw_inlineFit <- function(row, k, x, md) {
-    .fitEntry(md$fits[[row]][[k]], x)
-}
-
-.tw_inlineCv <- function(row, k, x, md) {
-    stored <- md$cvResult[[row]][[k]]
-    folds <- .fitEntry(md$foldFits[[row]][[k]], x)
-    if (is.null(folds)) stored else purrr::list_assign(stored, foldFits = folds)
-}
-
-test_that("updateObject() moves a gene's saved fits into the dictionary", {
-    tw <- .tw_jointRows(withFolds = TRUE)
-    saved <- .tw_savedInlineFits(tw)
-    expect_false(methods::.hasSlot(saved, "fits"))
-    up <- updateObject(saved)
-    expect_identical(up, tw)
-    expect_identical(updateObject(up), up)
 })
 
 test_that("combining keeps one copy of a fit the parts share", {

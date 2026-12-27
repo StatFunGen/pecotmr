@@ -2,13 +2,12 @@
 % Please edit documentation in R/LdMatrix.R, R/RangedTupleList.R,
 %   R/AllClasses.R, R/ColocResult.R, R/ColocBoostResult.R, R/CtwasResult.R,
 %   R/H2Estimate.R, R/LdStatistic.R, R/LdScore.R, R/QtlDataset.R,
-%   R/MultiStudyQtlDataset.R, R/twasWeights.R, R/twasWeightsRow.R
+%   R/MultiStudyQtlDataset.R
 \name{updateObject,LdMatrix-method}
 \alias{updateObject,LdMatrix-method}
 \alias{updateObject-methods}
 \alias{updateObject,RangedTupleList-method}
 \alias{updateObject,SumStatsBase-method}
-\alias{updateObject,FineMappingResultBase-method}
 \alias{updateObject,ColocResult-method}
 \alias{updateObject,ColocBoostResult-method}
 \alias{updateObject,CtwasResult-method}
@@ -17,8 +16,6 @@
 \alias{updateObject,LdScore-method}
 \alias{updateObject,QtlDataset-method}
 \alias{updateObject,MultiStudyQtlDataset-method}
-\alias{updateObject,TwasWeights-method}
-\alias{updateObject,TwasWeightsRow-method}
 \title{Update an Object Saved by an Earlier pecotmr}
 \usage{
 \S4method{updateObject}{LdMatrix}(object, ..., verbose = FALSE)
@@ -26,8 +23,6 @@
 \S4method{updateObject}{RangedTupleList}(object, ..., verbose = FALSE)
 
 \S4method{updateObject}{SumStatsBase}(object, ..., verbose = FALSE)
-
-\S4method{updateObject}{FineMappingResultBase}(object, ..., verbose = FALSE)
 
 \S4method{updateObject}{ColocResult}(object, ..., verbose = FALSE)
 
@@ -44,10 +39,6 @@
 \S4method{updateObject}{QtlDataset}(object, ..., verbose = FALSE)
 
 \S4method{updateObject}{MultiStudyQtlDataset}(object, ..., verbose = FALSE)
-
-\S4method{updateObject}{TwasWeights}(object, ..., verbose = FALSE)
-
-\S4method{updateObject}{TwasWeightsRow}(object, ..., verbose = FALSE)
 }
 \arguments{
 \item{object}{A collection (summary statistics, fine-mapping results, TWAS
@@ -96,10 +87,6 @@ Bring an object saved by an earlier version of pecotmr up to
       both in one \code{qcInfo} record have it split between the two.
       Their genome build is in \code{seqinfo()}; ones saved with it in a
       \code{genome} slot have it moved there.
-    \item Fine-mapping results and TWAS weights no longer record the
-      variants each row was fitted on: a row reads them off its fit. One
-      saved with a \code{fitVariants} column (or, for TWAS weights, slot)
-      has it dropped.
     \item A \code{CtwasResult} holds one element per region; one saved as a
       table of whole runs is rebuilt.
     \item A \code{ColocBoostResult} keeps each run's \code{colocboost}

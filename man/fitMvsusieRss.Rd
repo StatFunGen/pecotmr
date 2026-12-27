@@ -42,12 +42,9 @@ at once. \code{fineMappingPipeline()} sets it from
 \code{maxNumSingleEffectsGreedy}.}
 
 \item{methodArgs}{Options forwarded to \code{mvsusieR::mvsusie_rss},
-built with \code{\link{MvsusieRssOptions}} --- the RSS entry point has
-its own constructor, since it is a different function from
-\code{mvsusie} with different arguments --- or, for the unmappable
-effects model, \code{\link{MvsusieInfRssOptions}}. As in
+built with \code{\link{MvsusieRssOptions}}. As in
 \code{\link{fitMvsusie}}, the fit runs with \code{verbose = FALSE}
-unless they set it.}
+unless the options set it.}
 
 \item{X}{Instead of \code{R}, a factor of the LD matrix: a samples x
 variants matrix, such as a reference panel's genotypes, whose columns
@@ -63,9 +60,7 @@ The fit object returned by \code{mvsusieR::mvsusie_rss}. With
   mean 0 there, as in \code{\link{fitMvsusie}}.
 }
 \description{
-Wrapper around \code{mvsusieR::mvsusie_rss}. The underlying function was
-renamed from \code{mvsusieRss} to \code{mvsusie_rss} upstream; this wrapper
-insulates pecotmr from that naming.
+Wrapper around \code{mvsusieR::mvsusie_rss}.
 }
 \examples{
 data(eqtlRegionExample)

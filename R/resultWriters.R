@@ -990,7 +990,7 @@ setMethod(
             .pubCol(base, "theta", nSnps),
             "Float",
             str_c(
-                "Infinitesimal component of WGT (susieInf / susieAsh); ",
+                "Infinitesimal component of WGT (susieInf); ",
                 "already included in WGT, 0 for methods without one"
             )
         )
@@ -2298,10 +2298,7 @@ setMethod(
     # columns that are both here.
     "WGT",
     "WGTSE",
-    # The infinitesimal half of WGT. susieInf / susieAsh split the posterior
-    # into a sparse and an infinitesimal term and coef.susie() sums them, so
-    # WGT is right either way -- this is what makes the split visible, which
-    # is otherwise unrecoverable from the published file. 0 elsewhere.
+    # Infinitesimal component of WGT for SuSiE-inf. Zero elsewhere.
     "THETA",
     # Fine-mapping posterior. CS<n>/PUR<n> are spliced in after these.
     "PIP",

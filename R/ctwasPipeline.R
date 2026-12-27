@@ -3102,7 +3102,7 @@ asCtwasResult <- function(finemapResult, keepSnps = FALSE) {
     if (is.null(alpha) || is.null(mu)) {
         return(FALSE)
     }
-    # susieInf / susieAsh carry an infinitesimal term: coef.susie is
+    # susieInf carries an infinitesimal term: coef.susie is
     # colSums(alpha * mu) / scale + theta / scale. Recomputing the weight from
     # alpha and mu alone would silently drop theta, changing what the weight
     # means. Leave those fits to the plain subset-w-and-R path, which is

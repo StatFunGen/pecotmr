@@ -40,12 +40,13 @@ samples or statistics. Another study's fit across studies saw this
 study's data, so it is left out. The rows carry \code{jointStudies}.
 Default \code{FALSE}.}
 
-\item{transferScale}{The scale another study's weights are carried to a
-study on, with \code{acrossStudies}: \code{"perSd"} (the default), as
-fitted, per standard deviation of each study's genotypes;
-\code{"perAllele"}, per allele, each weight rescaled by the ratio of the
-two studies' genotype standard deviations, which needs every study's
-allele frequencies.}
+\item{transferScale}{With \code{acrossStudies}, carry effects between
+studies per genotype standard deviation (\code{"perSd"}, the default)
+or per allele (\code{"perAllele"}). For standardized genotypes,
+\code{"perAllele"} multiplies each weight by the target genotype SD
+divided by the source genotype SD. With \code{scaleResiduals = FALSE},
+weights are already per allele and \code{"perSd"} uses the inverse
+ratio. Both conversions use the studies' allele frequencies.}
 }
 \value{
 A \code{EnsembleParam} object, a \code{\link{MethodParam}}.

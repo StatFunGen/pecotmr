@@ -405,23 +405,6 @@ setMethod("genomicRegion", "RangedTupleList", function(x) {
     `names<-`(grl, names(x)[keep])
 }
 
-# `x` with its elements' variant metadata replaced by `flatMcols`, one row per
-# variant of unlist(x): the variants, outer mcols and slots stay as they are.
-# Relisting the joined variants costs one pass, where taking the elements
-# apart costs milliseconds an element.
-# @noRd
-.rtlWithVariantMcols <- function(x, flatMcols) {
-    flat <- S4Vectors::`mcols<-`(
-        unlist(x, use.names = FALSE),
-        value = flatMcols
-    )
-    bare <- IRanges::relist(
-        flat,
-        IRanges::PartitioningByEnd(cumsum(lengths(x)), names = names(x))
-    )
-    .rtlFinish(x, bare, seq_along(x))
-}
-
 # @noRd
 .rtlGetSlot <- function(nm, x) {
     methods::slot(x, nm)
@@ -801,10 +784,6 @@ setMethod("trim", "RangedTupleList", function(x, use.names = TRUE, ...) {
 #'       both in one \code{qcInfo} record have it split between the two.
 #'       Their genome build is in \code{seqinfo()}; ones saved with it in a
 #'       \code{genome} slot have it moved there.
-#'     \item Fine-mapping results and TWAS weights no longer record the
-#'       variants each row was fitted on: a row reads them off its fit. One
-#'       saved with a \code{fitVariants} column (or, for TWAS weights, slot)
-#'       has it dropped.
 #'     \item A \code{CtwasResult} holds one element per region; one saved as a
 #'       table of whole runs is rebuilt.
 #'     \item A \code{ColocBoostResult} keeps each run's \code{colocboost}

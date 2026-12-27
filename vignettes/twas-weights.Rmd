@@ -65,11 +65,9 @@ from a `QtlDataset`. Cross-validation is off by default
 Like `fineMappingPipeline()`, you need to tell it which genotype window to
 extract — `cisWindow` (per trait) is the most common choice.
 
-Fine-mapping methods (`susie`, `susieInf`, `susieAsh`, `mvsusie`,
-`mvsusieInf`, `mvsusieAsh`, `fsusie`) are not re-fit by
-`twasWeightsPipeline()` - instead
-run fine-mapping models with `fineMappingPipeline()` first and pass the result
-via `fineMappingResult = …` (see the next section).
+To use `susie`, `susieInf`, `mvsusie` or `fsusie`, fit the
+models with `fineMappingPipeline()` first. Pass the result to
+`twasWeightsPipeline()` via `fineMappingResult` (see the next section).
 
 ```{r individual-quickstart}
 tw <- twasWeightsPipeline(qtlDatasetExample, methods = "lasso", cisWindow = 1e6)
@@ -154,8 +152,7 @@ to the call for a single QtlDataset.
 
 Pass a character vector to fit several methods on the same fold split and
 return them as the methods of each gene's row in the collection. Fine-mapping
-methods (`susie`, `susieInf`, `susieAsh`, `mvsusie`, `mvsusieInf`,
-`mvsusieAsh`) can only be
+methods (`susie`, `susieInf`, `mvsusie`) can only be
 included if their results are present in the object passed to the
 `fineMappingResult` argument:
 
@@ -210,7 +207,7 @@ twasWeightsPipeline(
 
 A `jointSpecification` is a character vector of axes, or
 `list(axes = , scope = )` to limit the fit to listed studies, contexts or
-traits. The joint methods (`mrmash`, `mvsusie`, `mvsusieInf`, `fsusie`)
+traits. The joint methods (`mrmash`, `mvsusie`, `fsusie`)
 need one; without it every method is fitted one condition at a time, and
 asking for a joint method stops the run. The `jointSpecification` argument in
 `?twasWeightsPipeline` gives the full grammar. On a `QtlSumStats` the
@@ -367,7 +364,7 @@ The families, and the `methods =` name each answers to:
 | PRS-CS | `prsCs` (sumstats input only) | `prsCsWeights()` |
 | LDpred2 | `ldpred2Auto`, `ldpred2Grid` (sumstats input only) | `ldpred2AutoWeights()`, `ldpred2GridWeights()` |
 | mr.mash / mr.ash | `mrmash`, `mrash` | `mrmashWeights()`, `mrashWeights()` |
-| SuSiE family | `susie`, `susieInf`, `susieAsh`, `mvsusie`, `fsusie` | `susieWeights()`, `mvsusieWeights()`, … |
+| SuSiE family | `susie`, `susieInf`, `mvsusie`, `fsusie` | `susieWeights()`, `mvsusieWeights()`, … |
 
 Every token is camelCase, matching the function names. Snake_case spellings
 are not accepted: `bayes_r`, `dpr_vb` and `susie_inf` all error with the list
@@ -490,7 +487,7 @@ Those steps are exported too:
 - `twasWeightsCv()` runs the cross-validation that scores each method.
 - `learnTwasWeights()` runs the requested weight methods on the full data.
 - `combineTwasWeights()` forms the ensemble from per-method weights.
-- `estimateSparsity()` reports how sparse a fitted weight vector is.
+- `estimateSparsity()` estimates the proportion of nonzero effects from the retained mr.ash fit.
 
 Once you have weights, `twasPredict()` applies them to a genotype matrix.
 It takes a *named list* of weight vectors, with names ending in `_weights`,
@@ -596,17 +593,10 @@ do.call(weightStandardized, c(list(tw), key)) # TRUE from the pipeline
 do.call(dataType, c(list(tw), key)) # what the data recorded, if anything
 ```
 
-`weightStandardized()` is `TRUE` for anything the pipeline fitted: genotypes
-are centred and scaled to unit variance before every method runs, so all the
-weights are on one scale. That scaling is part of residualization —
-`ResidualizationParam(scaleResiduals = FALSE)` opts out, and it is on by
-default — so the recorded flag reports what was done rather than what you
-claimed. That is not bookkeeping. Every method here returns coefficients on the
-scale of the `X` it was handed — exactly so for glmnet, ncvreg, L0Learn,
-mr.ash, the Bayesian alphabet and `susieWeights()` — while the DPR samplers are
-not even scale-equivariant, so rescaling `X` changes their fit rather than just
-its units. Standardizing up front removes the question, and lands on the scale
-the LD correlations and z-scores behind a TWAS Z already use.
+`weightStandardized()` records whether the pipeline scaled the genotypes.
+The default gives effects per genotype SD. With
+`ResidualizationParam(scaleResiduals = FALSE)`, the weights are per allele.
+The fine-mapping fit and TWAS must use the same setting.
 `learnTwasWeights()` still takes `weightStandardized`, because there you supply
 `X` yourself.
 
@@ -651,10 +641,10 @@ cv <- cvResult(
     trait = "g1",
     method = "susie"
 )
-cv$performance # per-method metric matrix: corr, rsq, adj_rsq, pval, RMSE, MAE
+cv$metrics # corr, rsq, adj_rsq, pval, RMSE, MAE
 ```
 
-Fine-mapping-derived entries (`susie`, `susieInf`, `susieAsh`, `mvsusie`,
+Fine-mapping-derived entries (`susie`, `susieInf`, `mvsusie`,
 `fsusie`) are skipped with a message by **both** exporters, because their
 "weights" are the fine-mapping posterior re-expressed — export the
 fine-mapping result instead, which carries the posterior, its standard error

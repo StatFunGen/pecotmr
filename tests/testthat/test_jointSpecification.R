@@ -2190,7 +2190,7 @@ test_that(".fmDispatchJointSpecsMultiStudy: study specs go to sumstats", {
             data = mt,
             verbose = 1,
             xRegions = list(NULL),
-            genotypeFilterParam = GenotypeFilterParam(),
+            genotypeFilter = pecotmr:::.qtlResolveFilter(GenotypeFilterParam()),
             credibleSetParam = CredibleSetParam(
                 coverage = 0.95,
                 secondaryCoverage = 0.5,
