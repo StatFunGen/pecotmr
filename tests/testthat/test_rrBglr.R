@@ -55,10 +55,11 @@ test_that("bayesBWeights passes pi to BGLR's ETA as probIn", {
     y <- X[, 1] * 0.5 + rnorm(n)
 
     captured <- new.env(parent = emptyenv())
+    sampler <- BGLR::BGLR
     local_mocked_bindings(
         BGLR = function(y, ETA, ...) {
             captured$eta <- ETA
-            list(ETA = list(list(b = rep(0, ncol(ETA[[1]]$X)))))
+            sampler(y, ETA = ETA, ...)
         },
         .package = "BGLR"
     )
@@ -74,8 +75,7 @@ test_that("bayesBWeights passes pi to BGLR's ETA as probIn", {
     expect_equal(length(result), p)
     expect_equal(captured$eta[[1]]$model, "BayesB")
     expect_equal(captured$eta[[1]]$probIn, 0.42)
-    # probIn is the only ETA setting bayesBWeights adds.
-    expect_named(captured$eta[[1]], c("X", "model", "probIn"))
+    expect_true(captured$eta[[1]]$saveEffects)
 })
 
 test_that("bayesBWeights warns and zero-pads zero-variance columns of X", {
@@ -125,9 +125,38 @@ test_that("bglrWeights keeps BGLR's fitted object, naming its variants", {
     )
     fit <- attr(w, "fit")
     expect_s3_class(fit, "BGLR")
-    expect_equal(as.numeric(w), as.numeric(fit$ETA[[1L]]$b))
+    expect_equal(as.numeric(w), as.numeric(fit$ETA[[1L]]$beta))
+    expect_equal(drop(X %*% w) + fit$mu, fit$yHat)
     expect_null(fit$variantIds)
     expect_equal(pecotmr:::.twasFitVariantIds(fit), colnames(X))
+})
+
+test_that("BayesB and BayesC average each draw's included effects", {
+    skip_if_not_installed("BGLR")
+    set.seed(42)
+    X <- matrix(rbinom(500, 2, 0.4), 50)
+    y <- 7 + X[, 1] + rnorm(50)
+    # Retained draws start at 20 and end at 100, including both.
+    for (method in c("bayesB", "bayesC")) {
+        run <- function(retention) {
+            set.seed(1)
+            bayesAlphabetWeights(
+                X, y, method, backend = "bglr", pi = 0.5,
+                nIter = 100, nBurnin = 19, thin = 5, fitRetention = retention
+            )
+        }
+        w <- run("full")
+        fit <- attr(w, "fit")
+        term <- fit$ETA[[1L]]
+        expect_equal(as.numeric(run("slim")), as.numeric(w))
+        expect_equal(drop(X %*% w) + fit$mu, fit$yHat, tolerance = 1e-12)
+        expect_false(isTRUE(all.equal(term$beta, term$b)))
+        expect_false(isTRUE(all.equal(term$beta, term$b * term$d)))
+    }
+    expect_error(
+        bayesBWeights(X, y, nIter = 29, nBurnin = 20, thin = 15),
+        "post-burn-in effects"
+    )
 })
 
 # ---- several conditions at once, through BGLR's Multitrait() ----
@@ -318,4 +347,13 @@ test_that("a joint fit across studies takes diagonal residuals", {
         ))$resCov,
         list(type = "DIAG")
     )
+})
+
+test_that("BGLR residual degrees of freedom are not inclusion probabilities", {
+    term <- list(b = c(1, 2), df0 = 5)
+    expect_null(pecotmr:::.bglrPosterior(list(ETA = list(term)))$pip)
+    expect_error(pecotmr:::.bglrMeanEffects(list(
+        ETA = list(list(p = 2, Name = "ETA_1")), saveAt = tempfile(),
+        nIter = 10, thin = 1, burnIn = 2
+    )), "did not save")
 })

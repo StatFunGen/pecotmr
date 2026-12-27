@@ -31,6 +31,33 @@ test_that("bayesAlphabetWeights runs each method on its default engine", {
     expect_true(is.numeric(result))
 })
 
+test_that("qgg weights use the training phenotype units and exclude the intercept", {
+    skip_if_not_installed("qgg")
+    set.seed(87)
+    X <- matrix(rbinom(960, 2, 0.25), nrow = 120)
+    y <- 2 * X[, 1] - X[, 3] + sample(-2:2, 120, TRUE)
+    for (method in c("bayesA", "bayesC", "bayesL", "bayesN", "bayesR")) {
+        set.seed(42)
+        w <- bayesAlphabetWeights(
+            X, y, method, nIter = 200, nBurnin = 50, fitRetention = "full"
+        )
+        set.seed(42)
+        v <- bayesAlphabetWeights(
+            X + 2, 7 + 8 * y, method,
+            nIter = 200, nBurnin = 50, fitRetention = "slim"
+        )
+        expect_equal(as.numeric(v), 8 * as.numeric(w), tolerance = 1e-7)
+        expect_equal(unname(attr(w, "fit")$bm) * sd(y), as.numeric(w))
+        expect_equal(attr(v, "fit")$coef, as.numeric(v))
+        expect_equal(attr(v, "fit")$intercept, mean(7 + 8 * y - (X + 2) %*% v))
+    }
+    y <- rep(4, nrow(X))
+    for (backend in c("qgg", "bglr", "hibayes")) {
+        expect_equal(bayesNWeights(X, y, backend = backend), numeric(ncol(X)))
+    }
+    expect_error(bayesRWeights(X, y, h2Estimate = 20), "h2Estimate")
+})
+
 test_that("each alphabet wrapper offers its method's backends, default first", {
     # The wrappers spell their choices in their signatures; the pipeline reads
     # them from .alphabetBackends. The two must not drift apart.

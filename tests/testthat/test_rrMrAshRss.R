@@ -146,6 +146,17 @@ test_that("mrashRssWeights returns a numeric vector of expected length", {
     )
 }
 
+test_that("standardized mr.ash RSS uses the same prior after changing X units", {
+    d <- .mrr_orderInput()
+    ld <- .rrwLdMatrix(d$R)
+    opts <- MrashRssOptions(standardize = TRUE)
+    w <- mrashRssWeights(d$stat, ld, varY = 1, methodArgs = opts)
+    d$stat$b <- d$stat$b / 8
+    d$stat$seb <- d$stat$seb / 8
+    v <- mrashRssWeights(d$stat, ld, varY = 1, methodArgs = opts)
+    expect_equal(8 * v, w)
+})
+
 test_that("decreasingLogBf forwards the variants permuted, then unpermutes", {
     d <- .mrr_orderInput()
     p <- length(d$z)

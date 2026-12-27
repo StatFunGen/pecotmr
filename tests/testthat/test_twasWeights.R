@@ -1992,6 +1992,14 @@ test_that("twasWeightsCv refuses fold weights from a different partition", {
         "no partition fingerprint"
     )
 
+    incomplete <- f$foldWeights[, -1L, drop = FALSE]
+    attr(incomplete, "partitionKey") <- attr(f$foldWeights, "partitionKey")
+    expect_error(twasWeightsCv(
+        f$X, f$Y, weightMethods = wm, verbose = 0,
+        samplePartitions = f$slice$samplePartition,
+        foldWeights = list(susie = incomplete)
+    ), "weights for every fold")
+
     # (c) a genuinely different split is caught by the fingerprint. Drawing
     # one needs no fits: with no methods, twasWeightsCv returns just the
     # partition.
@@ -3051,4 +3059,84 @@ test_that("a weight function that takes Y is fitted on all of Y", {
     expect_true(pecotmr:::.twasFitsWholeY(".l0learnCoupledWeights"))
     expect_false(pecotmr:::.twasFitsWholeY("lassoWeights"))
     expect_false(pecotmr:::.twasFitsWholeY("l0learnWeights"))
+})
+
+test_that("TWAS handles sample covariates before fitting any method", {
+    d <- makeData()
+    for (method in list(
+        list(dprVbWeights = list(w = d$X)),
+        list(mrashWeights = list(Z = d$X)),
+        list(lassoWeights = list(offset = d$Y[, 1])),
+        list(bayesNWeights = list(covs = d$X)),
+        list(dprVbWeights = list(methodArgs = DprOptions(w = d$X)))
+    )) {
+        expect_error(learnTwasWeights(
+            d$X, d$Y, weightMethods = method
+        ), "Adjust covariates")
+        expect_error(twasWeightsCv(
+            d$X, d$Y, fold = 3, weightMethods = method
+        ), "Adjust covariates")
+    }
+    expect_error(pecotmr:::.twasCheckMethodArgsForInput(
+        list(mrash = list(Z = d$X)), "QtlDataset"
+    ), "Adjust covariates")
+    args <- list(dprVbWeights = list(w = NULL))
+    expect_identical(pecotmr:::.twasAsMethodRecord(args), args)
+})
+
+test_that("full and fold fits use the observed samples for each outcome", {
+    d <- makeData(n = 30, p = 6)
+    X <- d$X
+    X[1:20, 6] <- 0
+    Y <- cbind(a = d$Y[, 1], b = c(d$Y[1:20, 1], rep(NA, 10)))
+    rownames(Y) <- rownames(X)
+    sp <- data.frame(Sample = rownames(X), Fold = rep(1:3, 10))
+    local_mocked_bindings(lassoWeights = function(X, y, ...) {
+        structure(colMeans(X * y), fit = list(n = length(y)))
+    })
+    fit <- learnTwasWeights(
+        X, Y, "lasso", "s", "ctx", "g", fitRetention = "slim"
+    )
+    cv <- twasWeightsCv(
+        X, Y, samplePartitions = sp, weightMethods = "lasso",
+        fitRetention = "slim", verbose = 0
+    )
+    for (k in 1:2) {
+        obs <- !is.na(Y[, k])
+        name <- colnames(Y)[k]
+        expect_equal(methodFits(fit, "s", "ctx", "g", "lasso")[[name]]$n, sum(obs))
+        w <- function(i) colMeans(X[i, ] * Y[i, k])
+        expect_equal(weights(fit, "s", "ctx", "g", "lasso")[, k], w(obs))
+        for (j in 1:3) {
+            held <- sp$Fold == j
+            train <- obs & !held
+            expect_equal(
+                unname(cv$prediction$lasso_predicted[held, k]),
+                as.numeric(X[held, ] %*% w(train))
+            )
+        }
+    }
+})
+
+test_that("a constant training outcome has no genetic score", {
+    d <- makeData(n = 30, p = 6)
+    y <- rep(4, 30)
+    fit <- learnTwasWeights(
+        d$X, y, c("lasso", "mrash"), "s", "c", "g", fitRetention = "slim"
+    )
+    for (method in c("lasso", "mrash")) {
+        expect_equal(as.numeric(.weightsByMethod(fit, method)), numeric(6))
+        expect_equal(methodFits(fit, "s", "c", "g", method)$intercept, 4)
+    }
+    # Only the first fold has a varying response. Its held-out scores are zero.
+    local_mocked_bindings(ridgeWeights = function(X, y, ...) {
+        stopifnot(sd(y) > 0)
+        colMeans(X * y)
+    })
+    sp <- data.frame(Sample = rownames(d$X), Fold = rep(1:3, 10))
+    y[sp$Fold == 1] <- d$Y[sp$Fold == 1, 1]
+    fit <- twasWeightsCv(
+        d$X, y, samplePartitions = sp, weightMethods = "ridge", verbose = 0
+    )
+    expect_equal(as.numeric(fit$prediction$ridge_predicted[sp$Fold == 1, ]), numeric(10))
 })

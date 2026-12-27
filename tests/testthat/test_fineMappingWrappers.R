@@ -293,7 +293,7 @@ test_that("susieWeights checks dimension mismatch", {
 })
 
 # ---- susieWeights ----
-test_that("susieWeights with alpha, mu and scale factors calls coef.susie", {
+test_that("susieWeights extracts SNP effects without an intercept", {
     p <- 5
     L <- 2
     mock_fit <- list(
@@ -1163,6 +1163,42 @@ test_that("buildTopLoci fullFit: within_cs_pip and wide per-CS matrices", {
     # (mu2 - mu^2) / scale^2
     expect_equal(tl1$cs_effect_var_cs1, (1.2 - 0.09) / scale^2)
 
+    multi <- fit
+    multi$X_column_scale_factors <- cbind(1, scale)
+    multi$mu <- array(fit$mu, c(L, P, 2L))
+    multi$mu2 <- array(fit$mu2, c(L, P, 2L))
+    tl <- buildTopLoci(
+        multi, cst, variantNames = vn, method = "mvsusie", conditionIdx = 2L,
+        credibleSetParam = CredibleSetParam(perCsColumns = "full")
+    )
+    expect_equal(tl$posterior_mean, tl1$posterior_mean)
+    expect_equal(tl$posterior_sd, tl1$posterior_sd)
+    expect_equal(tl$cs_effect_cs1, tl1$cs_effect_cs1)
+
+    # The last column is the null, not a variant. Keep its probability mass.
+    null <- fit
+    null$null_index <- P + 1L
+    null$alpha <- cbind(alpha * 0.8, 0.2)
+    null$mu <- cbind(fit$mu, 0)
+    null$mu2 <- cbind(fit$mu2, 0)
+    null$lbf_variable <- cbind(lbf, 0)
+    null$X_column_scale_factors <- c(scale, 1)
+    w <- susieWeights(susieFit = null)
+    expect_equal(w, 0.8 * tl1$posterior_mean)
+    null$theta <- c(rep(0.1, P), 0)
+    wi <- susieInfWeights(susieInfFit = null)
+    expect_equal(wi, w + 0.1 / scale)
+    tn <- buildTopLoci(null, cst, variantNames = vn, method = "susieInf")
+    expect_equal(tn$posterior_mean, wi)
+    slim <- .ppStoredFit(cst, null, TRUE, 1e-9, "susieInf")
+    expect_identical(susieInfWeights(susieInfFit = slim), wi)
+    expect_identical(
+        susieInfRssWeights(
+            list(z = numeric(P)), susieInfRssFit = slim, fitRetention = "none"
+        ),
+        wi
+    )
+
     # perCsColumns = "alpha": only alpha widened, both passing CS.
     tl2 <- buildTopLoci(
         fit,
@@ -1616,6 +1652,7 @@ test_that("posterior_mean and posterior_sd are on the SUPPLIED X scale", {
         (meanStd + withTheta$theta) / fit$X_column_scale_factors
     )
 
+    expect_error(pecotmr:::.fitScaleFactors(fit, nV + 1L), "per variant")
     # A zero factor can only come from a constant column, which carries no
     # effect: treated as 1 rather than dividing to Inf.
     zeroed <- `$<-`(fit, "X_column_scale_factors", c(0.5, 0, 4))
@@ -3160,6 +3197,23 @@ test_that("mvSuSiE options require the sparse model on both input paths", {
     }
 })
 
+test_that("mvSuSiE keeps the effect dimension with one effect", {
+    fit <- list(
+        alpha = matrix(c(0.25, 0.75), 1L),
+        mu = array(1:4, c(1L, 2L, 2L)),
+        X_column_scale_factors = cbind(c(1, 2), c(3, 4)),
+        pip = c(0.25, 0.75)
+    )
+    fit$mu2_diag <- fit$mu^2 + 1
+    cst <- structure(list(list(sets = list(cs = list()))), coverage = 0.95)
+    tl <- buildTopLoci(
+        fit, cst, variantNames = c("chr1:1:A:G", "chr1:2:A:G"),
+        method = "mvsusie", conditionIdx = 2L
+    )
+    expect_equal(tl$posterior_mean, fit$pip)
+    expect_equal(tl$posterior_sd, sqrt(fit$pip * (1 + 1 / c(3, 4)^2 - fit$pip)))
+})
+
 test_that("posterior summaries weight each effect by its slot weight", {
     alpha <- matrix(c(0.9, 0.1, 0.5, 0.5), 2L, byrow = TRUE)
     mu <- matrix(c(1, 2, 3, 4), 2L, byrow = TRUE)
@@ -3169,6 +3223,20 @@ test_that("posterior summaries weight each effect by its slot weight", {
     post <- pecotmr:::.btlPosterior(fit, NULL, 2L)
     weighted <- slotWeights * alpha
     expect_equal(post$postMean, colSums(weighted * mu))
+    fit$pip <- 1 - apply(1 - weighted, 2, prod)
+    fit$intercept <- 8
+    expect_equal(susieWeights(susieFit = fit), post$postMean)
+    fit$theta <- c(0.5, -0.1)
+    fit$X_column_scale_factors <- c(2, 0.5)
+    expected <- (post$postMean + fit$theta) / fit$X_column_scale_factors
+    slim <- .ppStoredFit(list(list()), fit, TRUE, 1e-9, "susieInf")
+    expect_equal(susieInfWeights(susieInfFit = fit), expected)
+    expect_equal(
+        susieInfRssWeights(
+            list(z = c(0, 0)), susieInfRssFit = slim, fitRetention = "none"
+        ),
+        expected
+    )
     expect_equal(
         post$postSd,
         sqrt(colSums(weighted * mu2 - (weighted * mu)^2))

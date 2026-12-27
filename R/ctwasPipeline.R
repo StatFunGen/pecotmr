@@ -3522,7 +3522,7 @@ asCtwasResult <- function(finemapResult, keepSnps = FALSE) {
 # a fine-mapping method's rows keep none (.twasRowRetention()) -- the fit
 # they came from in `fmr`, the fine-mapping result the run was given
 # (.ctwasOwnFmRow()), cut to the gene's own condition when it is one of a
-# joint fit's (.ctwasConditionFit()). A fine-mapping row as the weight source
+# joint fit's (.susieConditionFit()). A fine-mapping row as the weight source
 # has none by design (.rowFits()).
 # @noRd
 .ctwasRenormFit <- function(parts, fmr, meta) {
@@ -3551,7 +3551,7 @@ asCtwasResult <- function(finemapResult, keepSnps = FALSE) {
     if (is.na(i)) {
         return(NULL)
     }
-    .ctwasConditionFit(
+    .susieConditionFit(
         .fmrPartsSusieFit(.fmrRowParts(fmr, i)),
         .fmrJointIndexAt(fmr, i)
     )
@@ -3576,24 +3576,6 @@ asCtwasResult <- function(finemapResult, keepSnps = FALSE) {
         meta$joint
     )
     if (length(rows) == 0L) NA_integer_ else rows[[1L]]
-}
-
-# A joint fit cut to one of its conditions: an mvSuSiE mu is L x p x R, and
-# the row's position `r` in the fit's condition axis picks its own L x p. A
-# fit with no condition axis, or a row recording no position, is kept whole.
-# @noRd
-.ctwasConditionFit <- function(fit, r) {
-    mu <- fit[["mu"]]
-    if (length(dim(mu)) <= 2L || is.na(r)) {
-        return(fit)
-    }
-    d <- dim(mu)
-    own <- array(
-        mu[,, r],
-        dim = d[seq_len(2L)],
-        dimnames = dimnames(mu)[seq_len(2L)]
-    )
-    list_assign(fit, mu = own)
 }
 
 # Steps 3-4: SuSiE alpha renormalization (when the kept variant set shrank the

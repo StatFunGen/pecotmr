@@ -581,7 +581,11 @@ test_that("adjustPips keeps the null_weight column in the renormalization", {
     pip <- as.numeric(1 - apply(1 - alpha[, seq_len(p), drop = FALSE], 2, prod))
     entry <- FineMappingRow(
         variantIds = vids,
-        susieFit = list(pip = pip, alpha = alpha, null_index = p + 1L),
+        susieFit = list(
+            pip = pip, alpha = alpha, null_index = p + 1L,
+            mu = matrix(1, L, p + 1), mu2 = matrix(2, L, p + 1),
+            X_column_scale_factors = seq_len(p + 1L)
+        ),
         topLoci = data.frame(
             variant_id = vids,
             pip = pip,
@@ -600,6 +604,54 @@ test_that("adjustPips keeps the null_weight column in the renormalization", {
     expect_lt(max(rowSums(adjAlpha[, seq_along(keepIdx), drop = FALSE])), 1)
     expected <- alpha[, c(keepIdx, p + 1L), drop = FALSE]
     expect_equal(unname(adjAlpha), unname(expected / rowSums(expected)))
+    tl <- .fmrPartsTopLoci(adj)
+    a <- adjAlpha[, seq_along(keepIdx)]
+    expect_equal(tl$posterior_mean, colSums(a) / keepIdx)
+    expect_equal(tl$posterior_sd, sqrt(colSums(2 * a - a^2)) / keepIdx)
+})
+
+test_that("adjustPips updates cached mvSuSiE effects on each condition's scale", {
+    ids <- paste0("chr1:", 1:3, ":A:G")
+    fit <- list(
+        alpha = matrix(c(0.2, 0.5, 0.3), 1L),
+        pip = c(0.2, 0.5, 0.3),
+        mu = array(1:6, c(1L, 3L, 2L)),
+        X_column_scale_factors = cbind(1:3, 3:1),
+        coef = matrix(0, 3, 2)
+    )
+    fit$mu2_diag <- fit$mu^2 + 1
+    row <- FineMappingRow(ids, fit, data.frame(variant_id = ids, pip = fit$pip))
+    x <- QtlFineMappingResult(
+        rep("s", 2L), c("a", "b"), rep("g", 2L), rep("mvsusie", 2L),
+        list(row, row), jointContexts = rep("a;b", 2L)
+    )
+    rows <- .collectionEntries(adjustPips(x, ids[c(1, 3)]))
+    expected <- cbind(c(0.4, 0.6), c(0.4 * 4 / 3, 0.6 * 6))
+    expect_equal(susieFit(rows[[1]])$coef, expected)
+    for (j in 1:2) {
+        expect_equal(.fmrPartsTopLoci(rows[[j]])$posterior_mean, expected[, j])
+    }
+})
+
+test_that("mvSuSiE weights agree after restricting full and slim fits", {
+    skip_if_not_installed("mvsusieR")
+    ids <- paste0("chr1:", 1:3, ":A:G")
+    fit <- list(
+        alpha = matrix(c(0.2, 0.5, 0.3), 1L),
+        pip = c(0.2, 0.5, 0.3), V = 1e-11,
+        mu = array(1:6, c(1L, 3L, 2L)),
+        X_column_scale_factors = cbind(1:3, 3:1),
+        intercept = c(1, 2)
+    )
+    subsetWeights <- function(model) {
+        row <- FineMappingRow(ids, model, data.frame(variant_id = ids, pip = fit$pip))
+        subset <- adjustPips(row, ids[c(1, 3)])
+        mvsusieWeights(mvsusieFit = susieFit(subset))
+    }
+    slim <- function(f) .ppStoredFit(list(list()), f, TRUE, 1e-9, "mvsusie")
+    expect_equal(subsetWeights(slim(fit)), subsetWeights(fit))
+    fit$mu[] <- 0
+    expect_equal(subsetWeights(slim(fit)), matrix(0, 2L, 2L))
 })
 
 test_that("adjustPips errors when alpha's width matches no variant count", {

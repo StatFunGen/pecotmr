@@ -534,9 +534,9 @@ postprocessFinemappingFit.susiF <- function(
         return(fit)
     }
     idx <- selectEffects(fit, priorEffTol)
-    # Univariate weights are reconstructed from the retained effects.
+    # Reconstruct weights from the retained effects, also after a SNP subset.
     mu <- fit[["mu"]]
-    if (is.matrix(mu) && length(idx) < nrow(mu)) {
+    if (length(dim(mu)) >= 2L && length(idx) < nrow(mu)) {
         idx <- sort(union(idx, which(rowSums(mu != 0) > 0)))
     }
     trimFinemappingFit(fit, idx, method, csTables)
@@ -1386,7 +1386,8 @@ setMethod(
         if (is.null(conditionIdx)) {
             return(NULL)
         }
-        return(as.matrix(arr[,, conditionIdx]))
+        # Keep the effects x variants shape even for one effect.
+        return(array(arr[,, conditionIdx], dim(arr)[1:2], dimnames(arr)[1:2]))
     }
     as.matrix(arr)
 }
@@ -1658,6 +1659,7 @@ buildTopLoci <- function(
     nV <- length(variantNames)
     cov <- .btlCoverage(csTables)
     fc <- .btlFitConstants(dataY, otherQuantities, region)
+    fit <- .susieVariantColumns(fit, nV)
     post <- .btlPosterior(fit, conditionIdx, nV)
     marg <- .btlMarginal(sumstats, nV, af, n)
     cs <- .btlCsMembership(cov, csTables, nV, variantNames)
@@ -1824,6 +1826,22 @@ buildTopLoci <- function(
 }
 
 
+# A null_weight fit has an extra column with no genotype. Keep its probability
+# in the original fit, but align the effect and scale columns with the SNPs.
+.susieVariantColumns <- function(fit, nV) {
+    if (!isTRUE(fit[["null_index"]] == nV + 1L)) return(fit)
+    snps <- seq_len(nV)
+    for (key in c("alpha", "mu", "mu2", "lbf_variable")) {
+        x <- fit[[key]]
+        if (is.matrix(x)) fit[[key]] <- x[, snps, drop = FALSE]
+    }
+    for (key in c("X_column_scale_factors", "theta")) {
+        if (length(fit[[key]]) == nV + 1L) fit[[key]] <- fit[[key]][snps]
+    }
+    fit$null_index <- NULL
+    fit
+}
+
 # The per-variant standardization factors susie divides its coefficients by,
 # or 1 where the fit records none -- an RSS fit has no X to scale, a fit run
 # with `standardize = FALSE` records all-1s, and a stored (trimmed) fit drops
@@ -1832,8 +1850,9 @@ buildTopLoci <- function(
 # @noRd
 .fitScaleFactors <- function(fit, nV) {
     sf <- fit[["X_column_scale_factors"]]
-    if (is.null(sf) || !is.numeric(sf) || length(sf) != nV) {
-        return(rep(1, nV))
+    if (is.null(sf)) return(rep(1, nV))
+    if (!is.numeric(sf) || length(sf) != nV) {
+        abort("Expected one genotype scale factor per variant.")
     }
     # A zero factor would divide to Inf; it can only come from a constant
     # column, which carries no effect anyway.
@@ -1854,60 +1873,62 @@ buildTopLoci <- function(
 # SuSiE and trimmed fits use mu2.
 .fmSecondMoment <- function(fit) fit[["mu2"]] %||% fit[["mu2_diag"]]
 
-# Per-variant posterior mean/SD (from alpha, mu, mu2) and the strongest
-# single-effect log Bayes factor. A conditionIdx slices 3-D mvsusie mu/mu2.
-#
-# The mean and SD are returned on the scale of the X the fit was GIVEN, which
-# means dividing the internal `colSums(c * alpha * mu)` (c each effect's slot
-# weight, all 1 without a slot prior) by
-# `X_column_scale_factors` -- exactly what `susieR::coef.susie()` does, and
-# what `susieWeights()`, `.ctwasRenormalizeSusieWeights()` and the whole TWAS
-# layer already return. Without the division this one column was the only
-# quantity in the package on the standardized scale: the same fit yielded two
-# different "posterior effects" depending on whether you read `topLoci()` or
-# `susieWeights()`, and `weight_standardized` could not describe both.
-.btlPosterior <- function(fit, conditionIdx, nV) {
+# With missing outcomes mvSuSiE can scale X separately by condition.
+# Read the effect and its scale together.
+.susieConditionFit <- function(fit, conditionIdx) {
+    if (is.null(conditionIdx) || is.na(conditionIdx)) return(fit)
+    fit$mu <- .fmSliceCond(fit[["mu"]], conditionIdx)
+    sf <- fit[["X_column_scale_factors"]]
+    if (is.matrix(sf) && ncol(sf) > 1L) {
+        fit$X_column_scale_factors <- sf[, conditionIdx]
+    }
+    fit
+}
+
+# Both topLoci and TWAS use posterior means on the input genotype scale.
+# Each slot contributes in proportion to its probability of being active.
+.susieEffects <- function(fit, conditionIdx, nV) {
+    fit <- .susieConditionFit(fit, conditionIdx)
     alpha <- as.matrix(fit$alpha)
-    mu <- .fmSliceCond(fit$mu, conditionIdx)
-    mu2 <- .fmSliceCond(.fmSecondMoment(fit), conditionIdx)
+    mu <- fit[["mu"]]
     scaleFactors <- .fitScaleFactors(fit, nV)
-    infinitesimal <- .btlInfinitesimal(fit, nV)
+    theta <- .btlInfinitesimal(fit, nV)
     slotWeights <- .fitSlotWeights(fit, nrow(alpha))
-    meanStd <- if (!is.null(mu) && all(dim(alpha) == dim(mu))) {
-        colSums(slotWeights * alpha * mu) + infinitesimal
-    } else {
-        rep(NA_real_, nV)
-    }
-    postMean <- meanStd / scaleFactors
-    # Reported on the SAME scale as postMean, because that is the question it
-    # answers: how much of the published weight is the infinitesimal term
-    # rather than the sparse one. The sum is already inside postMean -- this
-    # only lets a reader see the split, which is otherwise unrecoverable.
-    # Zero for every method that has no infinitesimal component.
-    postTheta <- infinitesimal / scaleFactors
-    postSd <- if (!is.null(mu2) && all(dim(alpha) == dim(mu2))) {
-        # From the STANDARDIZED moments, then rescaled: an SD rescales the
-        # same way its mean does, but the mu2 identity only holds in the
-        # units mu2 is stored in.
-        .susiePosteriorSd(alpha, mu, mu2, slotWeights) / scaleFactors
-    } else {
-        rep(NA_real_, nV)
-    }
-    lbfMat <- .asLbfMatrix(fit)
-    logBF <- if (!is.null(lbfMat) && ncol(lbfMat) == nV) {
-        apply(lbfMat, 2, .finiteMax)
+    postMean <- if (identical(dim(alpha), dim(mu))) {
+        (colSums(slotWeights * alpha * mu) + theta) / scaleFactors
     } else {
         rep(NA_real_, nV)
     }
     list(
         alpha = alpha,
         mu = mu,
-        mu2 = mu2,
+        slotWeights = slotWeights,
+        scaleFactors = scaleFactors,
         postMean = postMean,
-        postSd = postSd,
-        postTheta = postTheta,
-        logBF = logBF
+        postTheta = theta / scaleFactors
     )
+}
+
+# Only topLoci needs the second moments and single-effect log Bayes factors.
+.btlPosterior <- function(fit, conditionIdx, nV) {
+    post <- .susieEffects(fit, conditionIdx, nV)
+    post$mu2 <- .fmSliceCond(.fmSecondMoment(fit), conditionIdx)
+    post$postSd <- if (
+        identical(dim(post$alpha), dim(post$mu)) &&
+            identical(dim(post$alpha), dim(post$mu2))
+    ) {
+        .susiePosteriorSd(post$alpha, post$mu, post$mu2, post$slotWeights) /
+            post$scaleFactors
+    } else {
+        rep(NA_real_, nV)
+    }
+    lbfMat <- .asLbfMatrix(fit)
+    post$logBF <- if (!is.null(lbfMat) && ncol(lbfMat) == nV) {
+        apply(lbfMat, 2, .finiteMax)
+    } else {
+        rep(NA_real_, nV)
+    }
+    post
 }
 
 # A variant's posterior SD from the single effects' moments, on the scale mu
@@ -2267,7 +2288,7 @@ buildTopLoci <- function(
         post$mu,
         post$mu2,
         .asLbfMatrix(fit),
-        fit$X_column_scale_factors,
+        post$scaleFactors,
         primaryCsPos,
         effectOfPrim,
         credibleSetParam = opts$credibleSetParam
@@ -2430,8 +2451,7 @@ trimFinemappingFit <- function(fit, effectIdx, method, csTables) {
 
 # Optional slots common to susie/mvsusie: column scales, posterior mu/mu2
 # (L x p, or L x p x R for multivariate), the slot weights of the kept
-# effects (which coef.susie() and the posterior summaries read), theta,
-# omega_weights.
+# effects, theta and omega_weights.
 .trimAddCommon <- function(trimmed, fit, effectIdx) {
     # A zero-row mu is valid when all the weight comes from theta.
     commonFields <- list(
@@ -3541,19 +3561,16 @@ fitFsusie <- function(
 #  extractors live with the rest of the fine-mapping/SuSiE wrappers).
 # =============================================================================
 
-# Drop-intercept TWAS coefficient weights from a fitted SuSiE(-RSS) model
-# (zero the intercept, then coef.susie without the intercept row).
+# The posterior SNP effects exclude the intercept.
 # @noRd
 .susieCoefWeights <- function(fit, requiredFields) {
     missing <- requiredFields[map_lgl(fit[requiredFields], is.null)]
     if (length(missing)) {
         abort(str_c("SuSiE fit lacks required fields: ", str_flatten(missing, ", ")))
     }
-    coef.susie(list_assign(
-        fit,
-        intercept = 0,
-        X_column_scale_factors = .fitScaleFactors(fit, length(fit$pip))
-    ))[-1]
+    nV <- length(fit$pip)
+    fit <- .susieVariantColumns(fit, nV)
+    .susieEffects(fit, NULL, nV)$postMean
 }
 
 # Shared helper for susie/susieInf weight extraction: the
@@ -3567,7 +3584,7 @@ fitFsusie <- function(
 #   error names.
 # @param fitRetention "none" returns the weights alone; otherwise the fit rides
 #   along as their "fit" attribute.
-#' @importFrom susieR coef.susie susie
+#' @importFrom susieR susie
 #' @noRd
 .susieExtractWeights <- function(
     fit,
@@ -3700,8 +3717,7 @@ susieWeights <- function(
 #'   mappable component (driven by `alpha * mu`, reported as per-variant PIPs)
 #'   and an infinitesimal component (driven by `theta`). When the fit converges
 #'   with no mappable effects -- all `V` and `mu` zero, so every `pip == 0` --
-#'   the returned weights are still non-zero because `susieR::coef.susie` adds
-#'   `theta / X_column_scale_factors` to the mappable coefficient. This is
+#'   the weights still include `theta / X_column_scale_factors`. This is
 #'   intentional: it captures diffuse polygenic signal that the mappable
 #'   component could not localize to any credible set. Consumers that interpret
 #'   per-variant PIPs as a gate on whether to use the weights should be aware
@@ -3741,7 +3757,7 @@ susieInfWeights <- function(
 }
 # Internal helper: extract weights from a susieRss fit.
 # Mirrors .susie_extract_weights but uses the RSS interface.
-#' @importFrom susieR coef.susie susie_rss
+#' @importFrom susieR susie_rss
 #' @noRd
 .susieRssExtractWeights <- function(
     fit,

@@ -24,7 +24,9 @@ learnTwasWeights(
 }
 \arguments{
 \item{X}{A matrix of samples by features, where each row represents a sample
-and each column a feature.}
+and each column a feature. Supply covariate-adjusted X and Y.
+For adjustment within training folds, use \code{twasWeightsPipeline()}
+with \code{CrossValidationParam(folds = 5, nested = TRUE)}.}
 
 \item{Y}{A matrix (or vector, which will be converted to a matrix) of samples
 by outcomes, where each row corresponds to a sample.}
@@ -62,7 +64,8 @@ produce the fits.}
 \code{"none"} (default) keeps none, \code{"slim"} keeps the trimmed
 payload downstream needs, \code{"full"} keeps the whole fitted object but
 for any copy of \code{X}.
-Every method keeps a fit, which names the variants it was fitted on.
+For a univariate method fitted to several outcomes, the retained
+fits form a list in the column order of Y.
 \code{"slim"} and \code{"full"} differ for mr.mash, glmnet
 (\code{lasso}, \code{enet}, \code{ridge}), ncvreg (\code{scad},
 \code{mcp}), \code{l0learn}, the Bayesian alphabet and \code{mrash};

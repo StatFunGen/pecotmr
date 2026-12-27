@@ -85,7 +85,10 @@ mrashRssWeights <- function(
         varY = varY,
         sigma2E = sigma2E
     )
-    prior <- .mrashRssPrior(s0, w0, inp)
+    # With standardized predictors, every column has sum of squares n - 1.
+    gridVar <- if (!isTRUE(methodArgs$standardize)) varY
+    s0 <- s0 %||% .mrashRssDefaultGrid(n, inp$z, inp$shat, gridVar)
+    prior <- list(s0 = s0, w0 = w0 %||% rep(1 / length(s0), length(s0)))
     perm <- .mrashRssOrder(ordering, inp, prior, methodArgs)
     R <- .rssLdMatrix(stat, .ldRefOpen(ldReference), "mrashRssWeights", perm)
     callArgs <- .mrashRssCallArgs(inp, R, prior, methodArgs, perm)
@@ -100,15 +103,6 @@ mrashRssWeights <- function(
     )
 }
 
-# The prior mr.ash.rss() fits: the caller's grid `s0`, else susieR::mr.ash()'s
-# default built for these statistics, and the caller's weights `w0`, else
-# equal ones.
-# @noRd
-.mrashRssPrior <- function(s0, w0, inp) {
-    grid <- s0 %||% .mrashRssDefaultGrid(inp$n, inp$z, inp$shat, inp$varY)
-    list(s0 = grid, w0 = w0 %||% rep(1 / length(grid), length(grid)))
-}
-
 # The order the variants are given to mr.ash.rss() in, which it has none of
 # its own: NULL for "consecutive", their own, else by decreasing marginal
 # log Bayes factor under the prior it will fit (.mrashRssLogBf()), ties in
@@ -118,8 +112,7 @@ mrashRssWeights <- function(
     if (identical(ordering, "consecutive")) {
         return(NULL)
     }
-    standardize <- isTRUE(as.list(methodArgs)$standardize)
-    order(-.mrashRssLogBf(inp, prior, standardize))
+    order(-.mrashRssLogBf(inp, prior, isTRUE(methodArgs$standardize)))
 }
 
 # Each variant's marginal log Bayes factor under the prior mr.ash.rss()
@@ -243,7 +236,7 @@ mrashRssWeights <- function(
 # susieR::mr.ash()'s own default prior grid, (2^((k - 1) / 25) - 1)^2 scaled
 # by n / median(w) with w the columns' sums of squares, for the sufficient
 # statistics mr.ash.rss() builds from these: w = n - 1 on the standardized
-# scale it fits without both a finite varY and seb, and otherwise
+# scale (standardize = TRUE or missing varY or seb), and otherwise
 # varY * adj / seb^2, with adj = (n - 1) / (z^2 + n - 2) the shrinkage it
 # applies.
 # @noRd
@@ -900,12 +893,7 @@ mrmashWeights <- function(
             methodArgs = exec(MrmashOptions, !!!optionArgs)
         )
     }
-    out <- mr.mashr::coef.mr.mash(mrmashFit)[-1, , drop = FALSE]
-    # mu1 (= out) is already the returned weights; the payload carries only the
-    # mvSuSiE data-driven-prior reconstruction inputs (w0, V, and the raw prior
-    # matrices), plus the whole fit at fitRetention = "full".
     .mrmashAttachFit(
-        out,
         mrmashFit,
         dataDrivenPriorMatrices,
         fitRetention,
@@ -943,12 +931,13 @@ mrmashWeights <- function(
 # returned `weights`, so mu1 is not duplicated. Returns `weights` unchanged
 # at fitRetention = "none".
 .mrmashAttachFit <- function(
-    weights,
     fit,
     dataDrivenPriorMatrices,
     fitRetention,
     variantIds = NULL
 ) {
+    # coef() can prepend an intercept. Only mu1 contains SNP effects.
+    weights <- fit$mu1
     if (identical(fitRetention, "none")) {
         return(weights)
     }
@@ -1157,10 +1146,7 @@ mrmashRssWeights <- function(
             methodArgs
         )
     }
-    # coef.mr.mash.rss returns nrow(Bhat) rows (no intercept). Do not strip.
-    weights <- mr.mashr::coef.mr.mash.rss(mrmashRssFit)
     .mrmashAttachFit(
-        weights,
         mrmashRssFit,
         dataDrivenPriorMatrices,
         fitRetention,
@@ -2809,13 +2795,13 @@ mrashWeights <- function(
     argsList <- list_assign(as.list(methodArgs), !!!betaInit, !!!orderArg)
     fit.mr.ash <- exec(mr.ash, X = XKeep, y = y, !!!argsList)
     # Zero-variance columns were never fitted and keep a zero weight.
-    eff.wgt <- replace(
-        rep(0, ncol(X)),
-        keep,
-        predict(fit.mr.ash, type = "coefficients")[-1]
-    )
+    eff.wgt <- replace(numeric(ncol(X)), keep, fit.mr.ash$beta)
     if (identical(retention, "none")) {
         return(eff.wgt)
+    }
+    if (isTRUE(argsList$standardize) && !isFALSE(argsList$intercept)) {
+        # mr.ash computes the intercept before restoring the SNP units.
+        fit.mr.ash$intercept <- .rrIntercept(XKeep, y, fit.mr.ash$beta)
     }
     kept <- switch(
         retention,
@@ -3039,7 +3025,9 @@ mrashWeights <- function(
 #'   effects' posterior means (\code{coef}, over the variants fitted) and,
 #'   where the backend reports them, their posterior inclusion probabilities
 #'   (\code{pip}); \code{"full"} the backend's whole fitted object. Either
-#'   names the variants it was fitted on.
+#'   names the variants it was fitted on. For qgg, the weights, slim
+#'   coefficients and intercept use the supplied phenotype units. The full
+#'   fit retains qgg's standardized coefficients and sampler traces.
 #' @param methodArgs Options for the backend's engine, built with its
 #'   constructor: \code{\link{QggOptions}}, \code{\link{BglrOptions}} or
 #'   \code{\link{HibayesOptions}}. \code{NULL} keeps the engine's defaults.
@@ -3079,6 +3067,10 @@ bayesAlphabetWeights <- function(
     response <- .alphabetResponse(y, X, method, backend)
     keep <- .dropZeroVariance(X, "bayesAlphabetWeights")
     XKeep <- X[, keep, drop = FALSE]
+    h2 <- .alphabetIndividualH2(h2Estimate, h2EstimateParam, XKeep, response)
+    if (!is.matrix(response) && isTRUE(sd(response) == 0)) {
+        return(.rrInterceptOnly(X, response, keep, fitRetention))
+    }
     fit <- exec(
         .alphabetFitters$individual[[backend]],
         X = XKeep,
@@ -3088,12 +3080,7 @@ bayesAlphabetWeights <- function(
         nBurnin = nBurnin,
         thin = thin,
         pi = pi,
-        h2 = .alphabetIndividualH2(
-            h2Estimate,
-            h2EstimateParam,
-            XKeep,
-            response
-        ),
+        h2 = h2,
         methodArgs = methodArgs
     )
     .alphabetResult(fit, backend, fitRetention, keep, X, response)
@@ -3116,6 +3103,8 @@ bayesAlphabetWeights <- function(
 # @noRd
 .alphabetResult <- function(fit, backend, fitRetention, keep, X, response) {
     posterior <- .alphabetPosterior(fit, backend)
+    # gbayes standardizes individual-level phenotypes internally.
+    if (backend == "qgg") posterior$coef <- posterior$coef * sd(response)
     weights <- .weightsOnColumns(
         posterior$coef,
         keep,
@@ -3126,6 +3115,9 @@ bayesAlphabetWeights <- function(
         return(weights)
     }
     kept <- if (identical(fitRetention, "full")) fit else posterior
+    if (backend == "qgg") {
+        kept$intercept <- .rrIntercept(X, response, weights)
+    }
     `attr<-`(weights, "fit", .withFitVariantIds(kept, colnames(X)[keep]))
 }
 
@@ -3274,16 +3266,12 @@ bayesAlphabetWeights <- function(
     map(compact(parts), .posteriorValues)
 }
 
-# BGLR's posterior means for its one linear term. Multitrait() keeps a
-# condition's effects as `beta`, the slab draw times its inclusion, where
-# BGLR() keeps the effects as `b`.
+# Multitrait() and the single-trait spike-and-slab fits keep effects in
+# `beta`. For the other single-trait models, `b` is the effect itself.
 # @noRd
 .bglrPosterior <- function(fit) {
     term <- pluck(fit, "ETA", 1L)
-    list(
-        coef = if (is.matrix(term$beta)) term$beta else term$b,
-        pip = term$d
-    )
+    list(coef = term[["beta"]] %||% term[["b"]], pip = term[["d"]])
 }
 
 # Posterior summaries as plain numbers: a matrix of several conditions' kept
@@ -3391,7 +3379,7 @@ bayesAlphabetWeights <- function(
     callArgs <- list_modify(
         list(
             y = y,
-            W = X,
+            W = scale(X, scale = FALSE),
             method = .alphabetEngineMethods$qgg[[method]],
             nit = nIter - nBurnin,
             nburn = nBurnin,
@@ -10661,20 +10649,20 @@ abessWeights <- function(
     .mcmcCoupledResult(fit, ids, fitRetention)
 }
 
-# The sampler's settings, prsCs()'s defaults filling what `user` leaves unset.
-# The weights across studies stay on the standardized scale, so a `maf` to put
-# one study's on its alleles' is refused.
-# @noRd
-.prsCsCoupledSettings <- function(user, label) {
+# Only the standalone prsCsWeights() can return per-allele effects.
+.prsCsCheckScale <- function(user, label) {
     if (!is.null(user$maf)) {
         abort(c(
-            glue(
-                "{label}: `maf` puts one study's weights on its alleles' ",
-                "scale, and the weights across studies stay standardized."
-            ),
-            i = "Leave `maf` unset, or pass coupling = NULL."
+            glue("{label}: omit `maf` to keep PRS-CS weights standardized."),
+            i = "Use prsCsWeights() directly for per-allele weights."
         ))
     }
+}
+
+# The sampler's settings, prsCs()'s defaults filling what `user` leaves unset.
+# @noRd
+.prsCsCoupledSettings <- function(user, label) {
+    .prsCsCheckScale(user, label)
     honoured <- c(
         "a",
         "b",
@@ -11083,7 +11071,7 @@ bglrWeights <- function(
     } else {
         .bglrFit(XKeep, y, model, etaArgs, methodArgs, run)
     }
-    coef <- if (multitrait) fit$ETA[[1L]]$beta else as.numeric(fit$ETA[[1L]]$b)
+    coef <- .bglrPosterior(fit)$coef
     weights <- .weightsOnColumns(coef, keep, colnames(X), colnames(y))
     if (identical(fitRetention, "none")) {
         return(weights)
@@ -11163,6 +11151,12 @@ bglrWeights <- function(
 # Multitrait()'s and the covariance of a joint fit's linear term.
 # @noRd
 .bglrFit <- function(X, y, model, etaArgs, methodArgs, run) {
+    spikeSlab <- is_in(model, c("BayesB", "BayesC"))
+    if (spikeSlab) {
+        etaArgs$saveEffects <- TRUE
+        etaArgs$storageMode <- "double"
+        etaArgs$thin <- run$thin
+    }
     own <- .bglrOwnArgs(methodArgs, BGLR::BGLR)
     callArgs <- list_modify(
         c(
@@ -11174,7 +11168,33 @@ bglrWeights <- function(
         ),
         !!!own
     )
-    exec(BGLR::BGLR, !!!callArgs)
+    fit <- exec(BGLR::BGLR, !!!callArgs)
+    if (spikeSlab) {
+        fit$ETA[[1L]]$beta <- .bglrMeanEffects(fit)
+    }
+    fit
+}
+
+# BGLR reports E[b] and E[d] separately but saves b*d at each retained
+# draw. Average the products without holding the whole chain in memory.
+# The header's draw count can be off by one when burnIn is not a multiple
+# of thin. BGLR thins from iteration one, then discards the burn-in.
+# @noRd
+.bglrMeanEffects <- function(fit) {
+    term <- fit$ETA[[1L]]
+    path <- str_c(fit$saveAt, term$Name, "_b.bin")
+    draws <- fit$nIter %/% fit$thin - fit$burnIn %/% fit$thin
+    if (draws < 1L || !isTRUE(file.size(path) == 8 * (2 + draws * term$p))) {
+        abort("BGLR did not save the expected post-burn-in effects.")
+    }
+    con <- file(path, "rb")
+    on.exit(close(con))
+    readBin(con, "double", n = 2L)
+    total <- numeric(term$p)
+    for (i in seq_len(draws)) {
+        total <- total + readBin(con, "double", n = term$p)
+    }
+    set_names(total / draws, names(term$b))
 }
 
 # BGLR's Multitrait() on a matrix of phenotypes, one column per condition,
@@ -11354,6 +11374,9 @@ dprWeights <- function(
     fit$y <- args$y
     fit
 }
+
+# Recover the training intercept after returning slopes to the input units.
+.rrIntercept <- function(X, y, weights) mean(y) - sum(colMeans(X) * weights)
 
 # No slope or posterior to estimate for a constant response.
 # @noRd
@@ -11560,7 +11583,7 @@ sparsevbWeights <- function(
         return(weights)
     }
     if (center) {
-        fit$intercept <- mean(y) - sum(colMeans(XKeep) * weights[keep])
+        fit$intercept <- .rrIntercept(XKeep, y, weights[keep])
     }
     `attr<-`(weights, "fit", .withFitVariantIds(fit, colnames(XKeep)))
 }

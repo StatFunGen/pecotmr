@@ -84,11 +84,13 @@ test_that("each pair is fit once and matches explicit nested CV", {
     for (i in 1:5) {
         train <- sp$Fold != i
         P <- matrix(NA_real_, length(y), 2)
+        target <- y
         for (j in setdiff(1:5, i)) {
             test <- sp$Fold == j
             P[test, ] <- score(train & !test, test)
+            target[test] <- y[test] - mean(y[train & !test])
         }
-        z <- .ensembleSolveValid(P[train, ], y[train], "quadprog", 1)
+        z <- .ensembleSolveValid(P[train, ], target[train], "quadprog", 1)
         expect_equal(unname(pred[!train]), unname(drop(score(train, !train) %*% z)))
     }
     held <- sp$Fold == 5
@@ -128,16 +130,52 @@ test_that("nested CV estimates nuisance parameters on training rows", {
     train <- seq_len(nrow(C)) > 6
     C[!train, 1] <- NA
     C[, 2] <- as.numeric(!train)
-    adjust <- function(C) pecotmr:::.cvAdjust(xy$Y, C, train, center = FALSE)
+    adjust <- function(C) pecotmr:::.cvAdjust(xy$Y, C, train)
     # Missing values use the training mean. The second column is constant
     # in training and cannot contribute an estimated slope.
-    expect_identical(adjust(NULL), xy$Y)
-    expect_equal(adjust(C)[!train, ], xy$Y[!train, ])
+    centered <- xy$Y - mean(xy$Y[train, ])
+    expect_equal(adjust(NULL), centered)
+    expect_equal(adjust(C)[!train, ], centered[!train, ])
     expect_equal(adjust(C + 100), adjust(C))
     X <- xy$X
     X[c(1, 7), 1] <- NA
     imputed <- pecotmr:::.cvImpute(X, train)
     expect_equal(unname(imputed[1, 1]), mean(X[train, 1], na.rm = TRUE))
+})
+
+test_that("nested scores and stacking remove the training intercept and covariates", {
+    xy <- mkXY(n = 60)
+    X <- xy$X
+    C <- X[, 1, drop = FALSE]
+    sp <- data.frame(Sample = rownames(X), Fold = rep(1:5, 12))
+    fit <- function(Xtr, Ytr, ...) {
+        w <- crossprod(Xtr, Ytr) / nrow(Xtr)
+        list(weights = list(a = w, b = w / 2))
+    }
+    run <- function(y, scale) {
+        d <- list(Y = y, geno = C, pheno = list(C), scale = scale)
+        z <- cv(X, y, 5, sp, fit, nestedData = d, verbose = 0)
+        coll <- list(
+            partition = sp, preds = z$prediction,
+            inner = map(z$inner, function(m) m[, 1])
+        )
+        list(
+            outer = z$prediction, inner = z$inner, metrics = z$performance,
+            ensemble = .ensembleNestedCv(coll, d, EnsembleParam(r2Threshold = 0))
+        )
+    }
+    y <- xy$Y + 2 * X[, 2]
+    held <- sp$Fold == 5
+    for (scale in c(FALSE, TRUE)) {
+        ref <- run(y, scale)
+        expect_true(all(is.finite(ref$ensemble)))
+        expect_equal(run(y + 17 + 10 * C, scale), ref, tolerance = 1e-9)
+        larger <- run(8 * y, scale)
+        expect_equal(larger$ensemble, 8 * ref$ensemble)
+        y5 <- y
+        y5[held, ] <- rev(y[held, ])
+        expect_equal(run(y5, scale)$ensemble[held], ref$ensemble[held])
+    }
 })
 
 test_that("paired folds need a complete partition and fold-specific fits", {

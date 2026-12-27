@@ -57,8 +57,9 @@ level TWAS ensemble. Requires at least three folds. Use the same setting
 in both pipelines. By default, only the base methods are evaluated.
 Nested CV uses one \code{QtlDataset} with complete outcomes and fixed
 priors, without phenotype screening. Covariate adjustment and scaling
-are fitted on each training split. Scores are returned in outcome
-units without an intercept. Fine mapping passes both sets of predictions
+are fitted on each training split. Scores exclude the intercept and
+are evaluated against held-out residuals in outcome units, using the
+training intercept and covariate effects. Fine mapping passes predictions
 directly to TWAS instead of storing fold weights for replay.}
 }
 \value{

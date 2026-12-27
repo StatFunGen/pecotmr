@@ -37,8 +37,7 @@ Extracts coefficients from an existing SuSiE-inf fit
   mappable component (driven by `alpha * mu`, reported as per-variant PIPs)
   and an infinitesimal component (driven by `theta`). When the fit converges
   with no mappable effects -- all `V` and `mu` zero, so every `pip == 0` --
-  the returned weights are still non-zero because `susieR::coef.susie` adds
-  `theta / X_column_scale_factors` to the mappable coefficient. This is
+  the weights still include `theta / X_column_scale_factors`. This is
   intentional: it captures diffuse polygenic signal that the mappable
   component could not localize to any credible set. Consumers that interpret
   per-variant PIPs as a gate on whether to use the weights should be aware

@@ -60,7 +60,9 @@ nothing; \code{"slim"} the posterior summaries, as a list of the
 effects' posterior means (\code{coef}, over the variants fitted) and,
 where the backend reports them, their posterior inclusion probabilities
 (\code{pip}); \code{"full"} the backend's whole fitted object. Either
-names the variants it was fitted on.}
+names the variants it was fitted on. For qgg, the weights, slim
+coefficients and intercept use the supplied phenotype units. The full
+fit retains qgg's standardized coefficients and sampler traces.}
 
 \item{methodArgs}{Options for the backend's engine:
 \code{\link{QggOptions}} for qgg, \code{\link{HibayesOptions}} for

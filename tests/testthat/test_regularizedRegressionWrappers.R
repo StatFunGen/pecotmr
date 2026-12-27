@@ -14,13 +14,15 @@ test_that("mrmashWeights retains nothing, the prior parts, or the full fit", {
     # mvSuSiE reweighted mixture prior (w0 -> rescaleCovW0, original $U) and
     # the residual variance (V); the heavy mu1 coefficient matrix is not
     # retained.
-    fakeFit <- list(w0 = c(a_1 = 0.5, a_2 = 0.5), V = diag(2))
+    fakeFit <- list(
+        w0 = c(a_1 = 0.5, a_2 = 0.5), V = diag(2),
+        intercept = c(2, 3), mu1 = rbind(c(0.1, 0.2))
+    )
     ddpm <- list(U = list(a = diag(2)))
-    # Mock coef extraction so we exercise only the retain payload logic, not a
-    # real mr.mash fit. coef.mr.mash(fit)[-1, ] -> drop the intercept row.
-    local_mocked_bindings(
-        coef.mr.mash = function(object, ...) rbind(c(0, 0), c(0.1, 0.2)),
-        .package = "mr.mashr"
+    expect_identical(mrmashWeights(mrmashFit = fakeFit), fakeFit$mu1)
+    expect_identical(
+        mrmashRssWeights(list(), mrmashRssFit = fakeFit),
+        fakeFit$mu1
     )
     fitSlim <- attr(
         mrmashWeights(

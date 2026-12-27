@@ -5636,7 +5636,7 @@ test_that(".ctwasRenormFit cuts a joint mvSuSiE fit to the row's condition", {
     fit <- list(
         alpha = matrix(0.5, 1L, 2L),
         mu = array(c(0.1, 0.2, 0.3, 0.4), dim = c(1L, 2L, 2L)),
-        X_column_scale_factors = c(1, 1)
+        X_column_scale_factors = cbind(c(1, 1), c(2, 4))
     )
     entry <- FineMappingRow(
         variantIds = ids,
@@ -5656,6 +5656,7 @@ test_that(".ctwasRenormFit cuts a joint mvSuSiE fit to the row's condition", {
     meta <- list(study = "s", context = "c2", trait = "g", method = "mvsusie")
     cut <- pecotmr:::.ctwasRenormFit(row, fmr, meta)
     expect_equal(cut$mu, matrix(c(0.3, 0.4), 1L, 2L))
+    expect_equal(cut$X_column_scale_factors, c(2, 4))
     expect_true(pecotmr:::.ctwasRenormalizable(cut, 2L))
     # A result made before rows recorded a position reads it off the order of
     # the fit's rows.

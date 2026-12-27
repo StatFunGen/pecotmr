@@ -5985,6 +5985,10 @@ test_that("twasWeightsPipeline(QtlSumStats) fits PRS-CS and SDPR", {
         verbose = 0
     ))
     expect_setequal(methodNames(res), c("prsCs", "dprGibbs"))
+    expect_error(
+        twasWeightsPipeline(ss, methods = list(prsCs = PrsCsOptions(maf = 0.2))),
+        "omit `maf`"
+    )
 })
 
 test_that("twasWeightsPipeline RSS treats MAC as a MAF equivalent", {

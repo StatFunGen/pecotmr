@@ -1622,7 +1622,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
     alpha <- .adjustPipsRenormAlpha(spec$alpha, cols)
     nKeep <- length(keepIdx)
     varAlpha <- alpha[, seq_len(nKeep), drop = FALSE]
-    subsetFields <- compact(list(
+    subsetFields <- list(
         alpha = alpha,
         # Each effect active with its slot weight's probability, as susieR
         pip = as.numeric(
@@ -1638,7 +1638,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
         # so the share that survived is only knowable at this point. This
         # is the §3.6 diagnostic -- always reported, never a filter.
         retained_mass = .adjustPipsRetainedMass(spec$alpha, cols)
-    ))
+    ) |> discard(is.null)
     subset <- list_assign(fit, !!!subsetFields)
     .adjustPipsRebuildAllSets(
         .adjustPipsSubsetVariantSlots(subset, keepIdx, cols, nVariants),
@@ -1765,9 +1765,8 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
 # @noRd
 .adjustPipsSubsetVariantSlots <- function(fit, keepIdx, cols, nVariants) {
     p <- list(keepIdx = keepIdx, cols = cols, nVariants = nVariants)
-    # compact(): a slot the fit never carried subsets to NULL, and adding it
-    # back as an explicit NULL element is not the same as leaving it out.
-    adjustedFields <- compact(list(
+    # Even with zero effects the variant dimension must follow the subset.
+    adjustedFields <- list(
         lbf_variable = .adjustPipsCols(
             fit[["lbf_variable"]],
             p,
@@ -1783,15 +1782,22 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
             "lbf_variable_outcome"
         ),
         coef = .adjustPipsRows(fit[["coef"]], p, "coef"),
-        X_column_scale_factors = .adjustPipsVec(
+        X_column_scale_factors = .adjustPipsRows(
             fit[["X_column_scale_factors"]],
             p,
             "X_column_scale_factors"
         ),
         XtXr = .adjustPipsVec(fit[["XtXr"]], p, "XtXr"),
         pi = .adjustPipsVec(fit[["pi"]], p, "pi")
-    ))
-    list_assign(fit, !!!adjustedFields)
+    ) |> discard(is.null)
+    fit <- list_assign(fit, !!!adjustedFields)
+    # A cached mvSuSiE coefficient must use the renormalized alpha.
+    if (!is.null(fit[["coef"]]) && length(dim(fit[["mu"]])) == 3L) {
+        for (j in seq_len(ncol(fit$coef))) {
+            fit$coef[, j] <- .susieEffects(fit, j, length(keepIdx))$postMean
+        }
+    }
+    fit
 }
 
 # Index set for a slot measured along its variant axis: `nVariants` selects the
@@ -1836,7 +1842,9 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
     if (is.null(m)) {
         return(NULL)
     }
-    m <- as.matrix(m)
+    if (is.null(dim(m))) {
+        return(.adjustPipsVec(m, p, what))
+    }
     m[.adjustPipsIdxFor(nrow(m), p, what), , drop = FALSE]
 }
 
@@ -1977,7 +1985,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
 
 # Rebuild topLoci from the subset fit + existing (per-variant) marginal columns.
 # @noRd
-.adjustPipsRebuildTopLoci <- function(topLoci, fit, common) {
+.adjustPipsRebuildTopLoci <- function(topLoci, fit, common, conditionIdx = NA_integer_) {
     if (nrow(topLoci) == 0L) {
         return(topLoci)
     }
@@ -1985,7 +1993,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
         filter(topLoci, is_in(.data$variant_id, common)),
         pip = as.numeric(fit[["pip"]])
     )
-    .adjustPipsRelabelCs(.adjustPipsPosterior(newTopLoci, fit), fit)
+    .adjustPipsRelabelCs(.adjustPipsPosterior(newTopLoci, fit, conditionIdx), fit)
 }
 
 # Rewrite the cs_<C> membership labels from the recomputed credible sets, and
@@ -2080,44 +2088,22 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
     labels[[1L]]
 }
 
-# Recompute posterior_mean / posterior_sd from the fit when alpha + mu/mu2 are
-# matrix-shaped and conformable; otherwise leave the existing values in place.
-# @noRd
-.adjustPipsPosterior <- function(newTopLoci, fit) {
-    alphaMat <- if (!is.null(fit[["alpha"]])) {
-        .adjustPipsVariantAlpha(fit)
-    } else {
-        NULL
-    }
-    muMat <- if (!is.null(fit[["mu"]])) as.matrix(fit[["mu"]]) else NULL
-    if (
-        is.null(alphaMat) ||
-            is.null(muMat) ||
-            !all(dim(alphaMat) == dim(muMat))
-    ) {
+# Recompute the row's posterior moments on the same scale as buildTopLoci().
+# A standalone joint row may lack the index identifying its condition.
+.adjustPipsPosterior <- function(newTopLoci, fit, conditionIdx = NA_integer_) {
+    mu <- fit[["mu"]]
+    if (is.null(fit[["alpha"]]) || is.null(mu) ||
+        (length(dim(mu)) == 3L && is.na(conditionIdx))) {
         return(newTopLoci)
     }
-    # Back on the scale buildTopLoci() reports, as mu and mu2 are stored in
-    # the units of the standardized X.
-    scaleFactors <- .fitScaleFactors(fit, ncol(alphaMat))
-    slotWeights <- .fitSlotWeights(fit, nrow(alphaMat))
-    posteriorMean <- as.numeric(
-        colSums(slotWeights * alphaMat * muMat) / scaleFactors
-    )
-    mu2Mat <- if (!is.null(fit[["mu2"]])) as.matrix(fit[["mu2"]]) else NULL
-    sdCol <- compact(list(
-        posterior_sd = if (
-            !is.null(mu2Mat) && all(dim(alphaMat) == dim(mu2Mat))
-        ) {
-            as.numeric(
-                .susiePosteriorSd(alphaMat, muMat, mu2Mat, slotWeights) /
-                    scaleFactors
-            )
-        }
-    ))
-    mutate(newTopLoci, posterior_mean = posteriorMean, !!!sdCol)
+    nV <- nrow(newTopLoci)
+    post <- .btlPosterior(.susieVariantColumns(fit, nV), conditionIdx, nV)
+    newTopLoci$posterior_mean <- as.numeric(post$postMean)
+    if (!is.null(post$mu2)) {
+        newTopLoci$posterior_sd <- as.numeric(post$postSd)
+    }
+    newTopLoci
 }
-
 
 # =============================================================================
 # Internal column projectors used by accessors
@@ -2401,7 +2387,7 @@ FineMappingRow <- function(variantIds, susieFit, topLoci, cvResult = NULL) {
 
 #' @rdname adjustPips
 #' @noRd
-setMethod("adjustPips", "FineMappingRow", function(x, keepVariants) {
+setMethod("adjustPips", "FineMappingRow", function(x, keepVariants, conditionIdx = NA_integer_) {
     vids <- variantIds(x)
     common <- vids[.adjustPipsKeepIdx(vids, keepVariants)]
     # The fit's columns are its own variables, which a row narrowed since
@@ -2415,7 +2401,8 @@ setMethod("adjustPips", "FineMappingRow", function(x, keepVariants) {
     newTopLoci <- .adjustPipsRebuildTopLoci(
         .fmrPartsTopLoci(x),
         fit,
-        common
+        common,
+        conditionIdx
     )
     # CV predictions index samples. Each fold keeps its own variant ids.
     FineMappingRow(

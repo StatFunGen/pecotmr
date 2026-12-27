@@ -700,7 +700,7 @@ test_that("PRS-CS weights across studies sit over the union of variants", {
             "none",
             "test"
         ),
-        "the weights across studies stay standardized"
+        "omit `maf`"
     )
 })
 

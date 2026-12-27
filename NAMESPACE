@@ -951,7 +951,6 @@ importFrom(stringr,
   str_to_upper
 )
 importFrom(susieR,
-  coef.susie,
   get_cs_correlation,
   mr.ash,
   mr.ash.rss,

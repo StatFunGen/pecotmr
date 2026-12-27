@@ -1312,11 +1312,9 @@ setMethod(
         # The entry is a derived view now, so adjusting means rebuilding each
         # element (and its fit payload) from the adjusted entry. The @listData
         # write this replaced is gone with the DFrame representation.
-        adjusted <- map(
-            .collectionEntries(out),
-            adjustPips,
-            keepVariants = keepVariants
-        )
+        adjusted <- map2(.collectionEntries(out), which(overlaps), function(row, i) {
+            adjustPips(row, keepVariants, conditionIdx = .fmrJointIndexAt(x, i))
+        })
         .fmrFromEntries(out, adjusted)
     }
 )

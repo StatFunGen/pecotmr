@@ -5,6 +5,7 @@
 # the individual path is not (ncvreg, glmnet and RcppDPR all take `...`).
 # @noRd
 .twasCheckMethodArgsForInput <- function(methodArgs, inputKind) {
+    if (inputKind == "QtlDataset") .twasCheckCovariates(methodArgs)
     for (token in names(methodArgs)) {
         accepted <- .twasChainAccepted(token, inputKind)
         if (is.null(accepted)) {
@@ -2714,64 +2715,29 @@ setMethod("show", "TwasWeights", function(object) {
     )
 }
 
-# Per-fold TWAS weight fit for the CV engine. `ctx` carries weightMethods,
-# multivariateWeightMethods, cvArgs, fitRetention, verbose. Weights are keyed by
-# the canonical method key; captured fits keep the full method name.
+# Use the full-data fitter on each training split. SuSiE supplies its own
+# fold weights and mr.mash can supply fold-specific priors.
 # @noRd
 .weightFitFold <- function(Xtr, Ytr, j, ctx) {
-    foldWeightMethods <- .prepareSusieWeightMethods(ctx$weightMethods)
-    methods <- names(foldWeightMethods)
-    results <- map(
-        methods,
-        .twasFoldMethodWeightsAt,
-        foldWeightMethods = foldWeightMethods,
-        Xtr = Xtr,
-        Ytr = Ytr,
-        j = j,
-        ctx = ctx
-    )
-    # Weights are keyed by the canonical method key, captured fits by the
-    # full method name; a later method wins a shared key, as the keyed
-    # assignment did.
-    weights <- set_names(map(results, "W"), map_chr(results, "mk"))
-    list(
-        weights = weights[!duplicated(names(weights), fromLast = TRUE)],
-        fits = set_names(map(results, "fit"), methods)
-    )
-}
-
-# @noRd
-.twasFoldMethodWeightsAt <- function(
-    method,
-    foldWeightMethods,
-    Xtr,
-    Ytr,
-    j,
-    ctx
-) {
-    .twasFoldMethodWeights(
-        method,
-        foldWeightMethods[[method]],
-        Xtr,
-        Ytr,
-        j,
-        ctx
-    )
-}
-
-# Per-fold priors bound to a multivariate fitter's camelCase args (mr.mash
-# data-driven matrices / mvsusie reweighted mixture prior for fold `j`).
-# @noRd
-.twasFoldPriors <- function(args, method, j, dataDrivenPriorMatricesCv) {
-    priorUpdates <- compact(list(
-        dataDrivenPriorMatrices = if (
-            !is.null(dataDrivenPriorMatricesCv) &&
-                is_in(method, c("mrmash_weights", "mrmashWeights"))
-        ) {
-            dataDrivenPriorMatricesCv[[j]]
+    ctx$Xfiltered <- Xtr
+    ctx$Y <- Ytr
+    ctx$retainX <- FALSE
+    results <- imap(ctx$weightMethods, function(args, method) {
+        given <- .twasFoldWeightsW(method, j, Xtr, Ytr, ctx$foldWeights)
+        if (!is.null(given)) return(list(weights = given))
+        if (!is.null(ctx$dataDrivenPriorMatricesCv) &&
+            is_in(method, c("mrmash_weights", "mrmashWeights"))) {
+            args$dataDrivenPriorMatrices <- ctx$dataDrivenPriorMatricesCv[[j]] %||%
+                args$dataDrivenPriorMatrices
         }
-    ))
-    list_assign(args, !!!priorUpdates)
+        .twasFitWeightsMatrix(method, args, ctx)
+    })
+    keys <- str_remove(names(results), "_weights$|Weights$")
+    weights <- set_names(map(results, "weights"), keys)
+    list(
+        weights = weights[!duplicated(keys, fromLast = TRUE)],
+        fits = map(results, "methodFit")
+    )
 }
 
 # A SuSiE-family method's weights for fold `j`, from fineMappingPipeline's CV
@@ -2824,67 +2790,6 @@ setMethod("show", "TwasWeights", function(object) {
     matrix(fw[, key, outcomes], nrow(fw), length(outcomes))
 }
 
-# One fold's multivariate weight fit; returns list(W, fit).
-# @noRd
-.twasFoldMultivariate <- function(method, fnName, args, Xtr, Ytr, j, ctx) {
-    withPriors <- .twasFoldPriors(
-        args,
-        method,
-        j,
-        ctx$dataDrivenPriorMatricesCv
-    )
-    retaining <- !identical(ctx$fitRetention, "none")
-    retentionArg <- compact(list(
-        fitRetention = if (retaining) ctx$fitRetention
-    ))
-    fitArgs <- list_assign(withPriors, !!!retentionArg)
-    callArgs <- .twasWeightCallArgs(fnName, list(X = Xtr, Y = Ytr), fitArgs)
-    W <- if (ctx$verbose < 2) {
-        .quietEval(exec(fnName, !!!callArgs))
-    } else {
-        exec(fnName, !!!callArgs)
-    }
-    capturedFit <- attr(W, "fit")
-    bare <- `attr<-`(W, "fit", NULL)
-    list(W = `rownames<-`(bare, colnames(Xtr)), fit = capturedFit)
-}
-
-# One fold's univariate weight fit (per Y column, column-bound); no fit kept.
-# @noRd
-.twasFoldUnivariate <- function(fnName, args, Xtr, Ytr, ctx) {
-    Wcols <- map(
-        seq_len(ncol(Ytr)),
-        .twasFitColWeight,
-        ctx = ctx,
-        fnName = fnName,
-        Xtr = Xtr,
-        Ytr = Ytr,
-        args = args
-    )
-    W <- `rownames<-`(exec(cbind, !!!Wcols), colnames(Xtr))
-    list(W = W, fit = NULL)
-}
-
-# Fit one method for one CV fold: dispatch to the multivariate or univariate
-# path. Returns list(mk, W, fit) keyed by the canonical method key `mk`.
-# @noRd
-.twasFoldMethodWeights <- function(method, args, Xtr, Ytr, j, ctx) {
-    mk <- str_remove(method, "_weights$|Weights$")
-    given <- .twasFoldWeightsW(method, j, Xtr, Ytr, ctx$foldWeights)
-    if (!is.null(given)) {
-        return(list(mk = mk, W = given, fit = NULL))
-    }
-    fnName <- .resolveMethodFunction(method, args)
-    wholeY <- is_in(method, ctx$multivariateWeightMethods) ||
-        .twasFitsWholeY(fnName)
-    fit <- if (wholeY) {
-        .twasFoldMultivariate(method, fnName, args, Xtr, Ytr, j, ctx)
-    } else {
-        .twasFoldUnivariate(fnName, args, Xtr, Ytr, ctx)
-    }
-    list(mk = mk, W = fit$W, fit = fit$fit)
-}
-
 #' Cross-Validation for weights selection in Transcriptome-Wide Association
 #' Studies (TWAS)
 #'
@@ -2894,7 +2799,9 @@ setMethod("show", "TwasWeights", function(object) {
 #' method to the entire Y matrix for each fold.
 #'
 #' @param X A matrix of samples by features, where each row represents a sample
-#'   and each column a feature.
+#'   and each column a feature. Supply covariate-adjusted X and Y.
+#'   For adjustment within training folds, use \code{twasWeightsPipeline()}
+#'   with \code{CrossValidationParam(folds = 5, nested = TRUE)}.
 #' @param Y A matrix (or vector, which will be converted to a matrix) of samples
 #'   by outcomes, where each row corresponds to a sample.
 #' @param fold An optional integer specifying the number of folds for
@@ -2923,7 +2830,8 @@ setMethod("show", "TwasWeights", function(object) {
 #' @param fitRetention How much of each per-method fit is kept on the result:
 #'   \code{"none"} (default) keeps none, \code{"slim"} keeps the trimmed
 #'   payload downstream needs, \code{"full"} keeps the whole fitted object.
-#'   Every method keeps a fit, which names the variants it was fitted on.
+#'   For a univariate method fitted to several outcomes, the retained
+#'   fits form a list in the column order of Y.
 #'   \code{"slim"} and \code{"full"} differ for mr.mash, glmnet
 #'   (\code{lasso}, \code{enet}, \code{ridge}), ncvreg (\code{scad},
 #'   \code{mcp}), \code{l0learn}, the Bayesian alphabet and \code{mrash};
@@ -3029,18 +2937,6 @@ twasWeightsCv <- function(
     )
 }
 
-# Multivariate weight methods (snake + camel) fit on the whole Y for a fold;
-# univariate methods are fit per Y column. fSuSiE is intentionally absent -- it
-# is functional and cannot be refit from a bare (X, y) fold split, so its
-# cross-validated predictions are supplied by fineMappingPipeline.
-# @noRd
-.twasCvMultivariateMethods <- c(
-    "mrmash_weights",
-    "mvsusie_weights",
-    "mrmashWeights",
-    "mvsusieWeights"
-)
-
 # Refuse per-fold fits that were not produced on the folds being scored. A
 # fit trained on a different split has seen some of this split's held-out
 # samples, so its out-of-fold predictions are contaminated and the CV metrics
@@ -3063,6 +2959,7 @@ twasWeightsCv <- function(
         abort(msg)
     }
     want <- .cvPartitionKey(samplePartitions)
+    keys <- str_c("fold_", unique(samplePartitions$Fold))
     for (m in names(foldWeights)) {
         got <- attr(foldWeights[[m]], "partitionKey")
         if (is.null(got)) {
@@ -3081,6 +2978,9 @@ twasWeightsCv <- function(
                 "Use the fine-mapping CV's own `samplePartition`."
             )
             abort(msg)
+        }
+        if (!all(is_in(keys, colnames(foldWeights[[m]])))) {
+            abort(glue("twasWeightsCv: '{m}' needs weights for every fold."))
         }
     }
     invisible(NULL)
@@ -3101,7 +3001,6 @@ twasWeightsCv <- function(
     }
     list(
         weightMethods = weightMethods,
-        multivariateWeightMethods = .twasCvMultivariateMethods,
         dataDrivenPriorMatricesCv = dataDrivenPriorMatricesCv,
         foldWeights = foldWeights,
         fitRetention = fitRetention,
@@ -3212,15 +3111,7 @@ twasWeightsCv <- function(
         inform(glue("  Fitting {shortName} ..."))
         tic()
     }
-    userArgs <- weightMethods[[methodName]]
-    fnName <- .resolveMethodFunction(methodName, userArgs)
-    fitArgs <- .twasApplyRetainFit(
-        userArgs,
-        ctx$fitRetention,
-        ctx$retainX,
-        fnName
-    )
-    fit <- .twasFitWeightsMatrix(fnName, fitArgs, ctx, methodName)
+    fit <- .twasFitWeightsMatrix(methodName, weightMethods[[methodName]], ctx)
     embedded <- .embedWeights(
         fit$weights,
         ctx$validColumns,
@@ -3241,16 +3132,6 @@ twasWeightsCv <- function(
     }
     result
 }
-
-# Multivariate weight methods (variants x features matrix), accepting both
-# snake_case and camelCase keys. fSuSiE is multivariate but never refit here --
-# fsusieWeights extracts from the supplied fsusieFit.
-# @noRd
-.twasMultivariateWeightMethods <- c(
-    .twasCvMultivariateMethods,
-    "fsusie_weights",
-    "fsusieWeights"
-)
 
 # Pass the retention level down to the target weight function when the caller
 # is keeping fits at all; every weight method takes `fitRetention`. `retainX`
@@ -3292,15 +3173,16 @@ twasWeightsCv <- function(
 # Dispatch weight fitting to the multivariate or per-column univariate path;
 # returns list(weights, methodFit).
 # @noRd
-.twasFitWeightsMatrix <- function(fnName, args, ctx, methodName) {
-    if (
-        is_in(methodName, .twasMultivariateWeightMethods) ||
-            .twasFitsWholeY(fnName)
-    ) {
+.twasFitWeightsMatrix <- function(method, args, ctx) {
+    fnName <- .resolveMethodFunction(method, args)
+    args <- .twasApplyRetainFit(args, ctx$fitRetention, ctx$retainX, fnName)
+    fit <- if (.twasFitsWholeY(fnName)) {
         .twasFitMultivariate(fnName, args, ctx)
     } else {
         .twasFitUnivariate(fnName, args, ctx)
     }
+    rownames(fit$weights) <- colnames(ctx$Xfiltered)
+    fit
 }
 
 # Whether weight function `fnName` fits every column of Y at once, as it does
@@ -3321,7 +3203,7 @@ twasWeightsCv <- function(
     # fail deep inside with an index error.
     if (ncol(ctx$Xfiltered) == 0L) {
         abort(glue(
-            "{fnName}: no variant varies across the {nrow(ctx$X)} sample(s) ",
+            "{fnName}: no variant varies across the {nrow(ctx$Xfiltered)} sample(s) ",
             "of this joint fit of {ncol(ctx$Y)} condition(s), so it cannot ",
             "be run. twasWeightsPipeline() keeps, in each study, only the ",
             "samples observed in all of its contexts: fitting fewer contexts ",
@@ -3329,21 +3211,9 @@ twasWeightsCv <- function(
             "keeps more."
         ))
     }
-    call <- .twasWeightCallArgs(
-        fnName,
-        list(X = ctx$Xfiltered, Y = ctx$Y),
-        args
-    )
-    fitted <- if (ctx$verbose < 2) {
-        .quietEval(exec(fnName, !!!call))
-    } else {
-        exec(fnName, !!!call)
-    }
-    methodFit <- if (!identical(ctx$fitRetention, "none")) {
-        attr(fitted, "fit")
-    } else {
-        NULL
-    }
+    fitted <- .twasFit(fnName, list(X = ctx$Xfiltered, Y = ctx$Y), args, ctx)
+    methodFit <- attr(fitted, "fit")
+    attr(fitted, "fit") <- NULL
     # validColumns is a logical flag over every column of X; the fit was made on
     # Xfiltered, i.e. only the TRUE columns, so compare against that count and
     # select by the retained column names when a method reports more rows.
@@ -3366,82 +3236,55 @@ twasWeightsCv <- function(
         args = args,
         ctx = ctx
     )
-    fits <- compact(map(columns, "fit"))
+    fits <- map(columns, "fit")
     list(
         weights = matrix(
             unname(list_c(map(columns, "weights"))),
             nrow = ncol(ctx$Xfiltered),
             ncol = ncol(ctx$Y)
         ),
-        # The first outcome that carries one defines the method fit, which is
-        # what "set it only while still NULL" produced.
-        methodFit = if (length(fits) == 0L) NULL else fits[[1L]]
+        methodFit = if (length(fits) == 1L) {
+            fits[[1L]]
+        } else if (!all(map_lgl(fits, is.null))) {
+            names(fits) <- colnames(ctx$Y)
+            fits
+        }
     )
 }
 
-# One outcome column's weights, plus the fit the method attached to them. A
-# method that answers with a matrix is reporting every outcome at once, so
-# this column's own slice is taken. An outcome missing on some samples, as a
-# cross-study group's condition is on the other studies' samples, is fitted
-# on the samples observing it (.twasObservedColumn()).
+# Fit each outcome on the samples that observed it. A variant that is
+# constant in this subset gets zero weight.
 # @noRd
 .twasUnivariateColumn <- function(k, fnName, args, ctx) {
-    if (anyNA(ctx$Y[, k])) {
-        return(.twasObservedColumn(
-            ctx$Xfiltered,
-            ctx$Y[, k],
-            k,
-            fnName,
-            args,
-            ctx
-        ))
+    X <- ctx$Xfiltered
+    y <- ctx$Y[, k]
+    varying <- NULL
+    if (anyNA(y)) {
+        observed <- !is.na(y)
+        X <- X[observed, , drop = FALSE]
+        y <- y[observed]
+        varying <- .nonzeroVarColumns(X)
+        X <- X[, varying, drop = FALSE]
     }
-    w <- .twasColumnFit(fnName, ctx$Xfiltered, ctx$Y[, k], args, ctx)
-    list(
-        weights = if (is.matrix(w)) w[, k] else w,
-        fit = .twasColumnFitRecord(w, ctx)
-    )
-}
-
-# Outcome `y` (column `k`) fitted on the samples observing it alone, over the
-# variants that vary among them; the rest -- a variant its study lacks,
-# constant there -- take weight 0. The weights come back over X's columns.
-# @noRd
-.twasObservedColumn <- function(X, y, k, fnName, args, ctx) {
-    observed <- !is.na(y)
-    held <- X[observed, , drop = FALSE]
-    varying <- .nonzeroVarColumns(held)
-    w <- .twasColumnFit(
-        fnName,
-        held[, varying, drop = FALSE],
-        y[observed],
-        args,
-        ctx
-    )
+    # A training fold with constant expression has only an intercept.
+    if (isTRUE(sd(y) == 0) && !isFALSE(args[["intercept"]]) &&
+        !isFALSE(args[["fit.intercept"]]) && is.na(.twasFmTokenFor(fnName))) {
+        w <- .rrInterceptOnly(ctx$Xfiltered, y, TRUE, ctx$fitRetention)
+        return(list(weights = as.numeric(w), fit = attr(w, "fit")))
+    }
+    w <- .twasFit(fnName, list(X = X, y = y), args, ctx)
     own <- if (is.matrix(w)) w[, min(k, ncol(w))] else w
-    list(
-        weights = replace(numeric(ncol(X)), varying, unname(own)),
-        fit = .twasColumnFitRecord(w, ctx)
-    )
+    if (!is.null(varying)) {
+        own <- replace(numeric(ncol(ctx$Xfiltered)), varying, unname(own))
+    }
+    list(weights = own, fit = attr(w, "fit"))
 }
 
-# One weight function's fit of `y` on `X`, quiet below verbose level 2.
 # @noRd
-.twasColumnFit <- function(fnName, X, y, args, ctx) {
-    call <- .twasWeightCallArgs(fnName, list(X = X, y = y), args)
-    if (ctx$verbose < 2) {
-        return(.quietEval(exec(fnName, !!!call)))
-    }
+.twasFit <- function(fnName, data, args, ctx) {
+    call <- .twasWeightCallArgs(fnName, data, args)
+    if (ctx$verbose < 2) return(.quietEval(exec(fnName, !!!call)))
     exec(fnName, !!!call)
-}
-
-# The fit a column's weights carry, kept unless the run keeps none.
-# @noRd
-.twasColumnFitRecord <- function(w, ctx) {
-    if (identical(ctx$fitRetention, "none")) {
-        return(NULL)
-    }
-    attr(w, "fit")
 }
 
 # Assemble the (study, context, trait, method, entry) row vectors for the
@@ -3528,7 +3371,9 @@ twasWeightsCv <- function(
 #' parallel processing to handle multiple methods.
 #'
 #' @param X A matrix of samples by features, where each row represents a sample
-#'   and each column a feature.
+#'   and each column a feature. Supply covariate-adjusted X and Y.
+#'   For adjustment within training folds, use \code{twasWeightsPipeline()}
+#'   with \code{CrossValidationParam(folds = 5, nested = TRUE)}.
 #' @param Y A matrix (or vector, which will be converted to a matrix) of samples
 #'   by outcomes, where each row corresponds to a sample.
 #' @param weightMethods A list of methods and their specific arguments,
@@ -3552,7 +3397,8 @@ twasWeightsCv <- function(
 #'   \code{"none"} (default) keeps none, \code{"slim"} keeps the trimmed
 #'   payload downstream needs, \code{"full"} keeps the whole fitted object but
 #'   for any copy of \code{X}.
-#'   Every method keeps a fit, which names the variants it was fitted on.
+#'   For a univariate method fitted to several outcomes, the retained
+#'   fits form a list in the column order of Y.
 #'   \code{"slim"} and \code{"full"} differ for mr.mash, glmnet
 #'   (\code{lasso}, \code{enet}, \code{ridge}), ncvreg (\code{scad},
 #'   \code{mcp}), \code{l0learn}, the Bayesian alphabet and \code{mrash};
@@ -3816,7 +3662,24 @@ learnTwasWeights <- function(
     if (is.character(weightMethods)) {
         return(.twasMethodLookup(weightMethods))
     }
+    .twasCheckCovariates(weightMethods)
     weightMethods
+}
+
+# Engine options are reused unchanged across training folds.
+.twasCheckCovariates <- function(weightMethods) {
+    for (args in weightMethods) {
+        args <- as.list(args)
+        options <- compact(c(args, as.list(args[["methodArgs"]])))
+        if (any(is_in(names(options), c("w", "Z", "offset", "covs")))) {
+            abort(str_c(
+                "Adjust covariates before fitting TWAS weights. Use ",
+                "ResidualizationParam() with twasWeightsPipeline() or ",
+                "supply adjusted X and Y."
+            ))
+        }
+    }
+    invisible(NULL)
 }
 
 #' Predict outcomes using TWAS weights
@@ -3904,10 +3767,12 @@ estimateSparsity <- function(weightResults) {
         abort("mr.ash entry not found in TwasWeights.")
     }
     fit <- methodFits(.twrCellParts(weightResults, cells$row[[idx]], "mrash"))
-    if (is.null(fit$pi)) {
+    # A univariate fit to several outcomes retains one fit per column.
+    pi <- fit[["pi"]] %||% pluck(fit, 1L, "pi")
+    if (is.null(pi)) {
         abort('mr.ash fit object not found. Use fitRetention = "slim" or "full".')
     }
-    1 - fit$pi[1L]
+    1 - pi[1L]
 }
 
 # ---- map/apply helpers (lambda-free callbacks) ---------------------------
@@ -3969,23 +3834,6 @@ estimateSparsity <- function(weightResults) {
 # @noRd
 .twasWeightCallArgs <- function(fnName, baseArgs, userArgs) {
     c(baseArgs, .splitMethodArgs(fnName, userArgs))
-}
-
-# One univariate fold's weight column for outcome `k` (quiet unless verbose),
-# fitted on its observed training samples alone when it is missing on some
-# (.twasObservedColumn()).
-# @noRd
-.twasFitColWeight <- function(k, ctx, fnName, Xtr, Ytr, args) {
-    if (anyNA(Ytr[, k])) {
-        return(.twasObservedColumn(Xtr, Ytr[, k], k, fnName, args, ctx)$weights)
-    }
-    callArgs <- .twasWeightCallArgs(fnName, list(X = Xtr, y = Ytr[, k]), args)
-    w <- if (ctx$verbose < 2) {
-        .quietEval(exec(fnName, !!!callArgs))
-    } else {
-        exec(fnName, !!!callArgs)
-    }
-    as.numeric(w)
 }
 
 # The row-records for method `m` in `weightsList` (keyed lookup + build).

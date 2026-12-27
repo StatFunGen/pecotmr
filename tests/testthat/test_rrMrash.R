@@ -43,6 +43,17 @@ test_that("mrashWeights warns and zero-pads when X has zero-variance columns", {
 
 gc()
 
+test_that("mr.ash retains the intercept in the original predictor units", {
+    set.seed(42)
+    X <- matrix(rnorm(500, mean = 2, sd = 3), nrow = 50)
+    y <- 5 + 0.2 * X[, 1] + rnorm(50)
+    w <- mrashWeights(
+        X, y, fitRetention = "slim",
+        methodArgs = MrashOptions(standardize = TRUE, beta.init = numeric(10))
+    )
+    expect_equal(attr(w, "fit")$intercept, mean(y - X %*% w))
+})
+
 test_that("mrashWeights' slim fit drops the copy of the data", {
     set.seed(42)
     X <- matrix(rnorm(500), nrow = 50)
@@ -111,8 +122,7 @@ test_that("mrashWeights passes mr.ash its update order", {
         mr.ash = function(X, y, ...) {
             captured$args <- list(...)
             structure(list(beta = rep(0, ncol(X))), class = "mr.ash")
-        },
-        predict = function(object, ...) rep(0, length(object$beta) + 1L)
+        }
     )
     mrashWeights(d$X, d$y)
     expect_false(is_in("update.order", names(captured$args)))

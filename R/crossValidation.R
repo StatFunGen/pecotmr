@@ -187,9 +187,8 @@ NULL
     .qtlMeanImpute(x, .qtlFiniteMeans(x[trainRows, , drop = FALSE]))
 }
 
-.cvAdjust <- function(Y, C, trainRows, center = TRUE) {
+.cvAdjust <- function(Y, C, trainRows) {
     if (is.null(C)) {
-        if (!center) return(Y)
         return(sweep(Y, 2, colMeans(Y[trainRows, , drop = FALSE])))
     }
     C <- .cvImpute(C[rownames(Y), , drop = FALSE], trainRows)
@@ -199,27 +198,26 @@ NULL
     )$coefficients
     b <- as.matrix(b)
     b[is.na(b)] <- 0
-    if (!center) b[1L, ] <- 0
     Y - D %*% b
 }
 
-.cvAdjustY <- function(d, trainRows, center = TRUE) {
+.cvAdjustY <- function(d, trainRows) {
     Y <- d$Y
     for (i in seq_len(ncol(Y))) {
         Y[, i] <- .cvAdjust(
-            Y[, i, drop = FALSE], d$pheno[[i]], trainRows, center
+            Y[, i, drop = FALSE], d$pheno[[i]], trainRows
         )
     }
     Y
 }
 
-# Score Xw in phenotype units, without predicting a fold-specific intercept.
+# Compare Xw with the held-out residual in phenotype units. The same
+# training rows define the intercept and covariate effects for both.
 .cvTargets <- function(d, partition, exclude = NULL) {
     Y <- d$Y
-    if (all(map_lgl(d$pheno, is.null))) return(Y)
     fold <- .cvFoldsBySample(partition, rownames(Y))
     for (f in setdiff(unique(fold), exclude)) {
-        adjusted <- .cvAdjustY(d, !fold %in% c(f, exclude), center = FALSE)
+        adjusted <- .cvAdjustY(d, !fold %in% c(f, exclude))
         Y[fold == f, ] <- adjusted[fold == f, ]
     }
     Y
@@ -892,8 +890,9 @@ setValidity("CrossValidationParam", function(object) {
 #'   in both pipelines. By default, only the base methods are evaluated.
 #'   Nested CV uses one \code{QtlDataset} with complete outcomes and fixed
 #'   priors, without phenotype screening. Covariate adjustment and scaling
-#'   are fitted on each training split. Scores are returned in outcome
-#'   units without an intercept. Fine mapping passes both sets of predictions
+#'   are fitted on each training split. Scores exclude the intercept and
+#'   are evaluated against held-out residuals in outcome units, using the
+#'   training intercept and covariate effects. Fine mapping passes predictions
 #'   directly to TWAS instead of storing fold weights for replay.
 #' @return A \code{CrossValidationParam} object, a \code{\link{MethodParam}}.
 #' @examples

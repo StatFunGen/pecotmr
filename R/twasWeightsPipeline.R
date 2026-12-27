@@ -1601,7 +1601,8 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   share PRS-CS's continuous shrinkage prior, as PRS-CSx shares it, and
 #'   their effects on a variant are correlated, the correlation learned on
 #'   \eqn{[0, 0.99]} (or fixed by \code{PrsCsOptions(rho = )}); its weights
-#'   stay standardized, so \code{maf} is refused there. A \code{mashPrior}
+#'   stay standardized for all pipeline fits. For per-allele weights with
+#'   \code{maf}, call \code{\link{prsCsWeights}} directly. A \code{mashPrior}
 #'   gives both samplers their starting correlation, its covariances averaged
 #'   over their weights, and \code{dprGibbs} its kinds' starting weights,
 #'   each covariance's weight to the kind holding the conditions it covers.
@@ -1697,24 +1698,21 @@ combineTwasWeights <- function(..., ldReference = NULL) {
 #'   off by default, so a non-default value there is an explicit request for
 #'   something the input cannot do.
 #' @section The genotype scale:
-#'   Individual-level genotypes reach every method centred and scaled to unit
-#'   variance, so all the weights are on one scale and the recorded
-#'   \code{weight_standardized} says so. The residualization
-#'   (\code{\link{residualizedGenotypes}}) applies it, governed by
-#'   \code{ResidualizationParam(scaleResiduals = )}, which defaults to
-#'   \code{TRUE}.
+#'   By default, \code{\link{residualizedGenotypes}} centers and scales
+#'   each genotype to unit variance. Set
+#'   \code{ResidualizationParam(scaleResiduals = FALSE)} to keep the
+#'   residuals in their original units.
 #'
-#'   It is not cosmetic: measured through pecotmr's own entry points, every
-#'   method returns coefficients on the scale of the \code{X} it was given
-#'   --- exactly so for glmnet / ncvreg / L0Learn / mr.ash / the Bayesian
-#'   alphabet and for \code{susieWeights()} --- while the DPR samplers are
-#'   not scale-equivariant at all, so a uniform rescale of \code{X} changes
-#'   their fit and not merely its units. The chosen scale is also the one the
-#'   LD correlations and z-scores behind a TWAS Z already use. A
-#'   summary-statistics fit needs nothing done.
+#'   Each method returns SNP weights for the genotype and phenotype units
+#'   it receives. The genetic score is \eqn{Xw}. An intercept fitted on the
+#'   training samples is excluded from the weights and the score. Nested
+#'   cross-validation estimates covariate effects, means and scales on each
+#'   training split and scores predictions against held-out phenotype
+#'   residuals in the original units.
 #'
-#'   \code{\link{learnTwasWeights}} still takes \code{weightStandardized}:
-#'   there the caller supplies \code{X} themselves, so only they can say.
+#'   Summary-statistic weights use standardized genotypes. When supplying
+#'   \code{X} directly to \code{\link{learnTwasWeights}}, set
+#'   \code{weightStandardized} to match its scale.
 #' @param verbose Verbosity (0 silent, 1 default, 2 includes external package
 #'   messages).
 #' @param seed Integer or \code{NULL}. When supplied (\code{QtlDataset} path),
@@ -3142,6 +3140,7 @@ setMethod(
     tm <- .twasSumStatsMethodTokens(methods)
     .twasCheckMethodCapabilities(tm$tokens, "QtlSumStats")
     .twasCheckMethodArgsForInput(tm$methodArgs, "QtlSumStats")
+    .prsCsCheckScale(tm$methodArgs$prsCs, "twasWeightsPipeline")
     .twasCheckBackend(cfg$backend, tm$tokens, "sumstat")
     .twasCheckFineMappingMethods(tm$tokens, fineMappingResult, "QtlSumStats")
     .twasWarnUnusedMashPrior(cfg$mashPrior, tm$tokens)
