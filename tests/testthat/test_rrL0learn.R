@@ -47,6 +47,15 @@ test_that("l0learnWeights passes nGamma through to L0Learn.fit", {
     expect_equal(captured$args$penalty, "L0L2")
 })
 
+test_that("L0Learn gives every fold held-out samples", {
+    # Rounding 11/5 up to 3 would leave the fifth fold empty.
+    folds <- .l0learnFolds(11L, 5L, seed = 1L)
+    expect_equal(sort(lengths(folds)), c(2L, 2L, 2L, 2L, 3L))
+    expect_equal(sort(unlist(folds)), seq_len(11L))
+    expect_error(.l0learnFolds(11L, 1L, seed = 1L), "nFolds")
+    expect_error(.l0learnFolds(11L, 12L, seed = 1L), "nFolds")
+})
+
 test_that("L0Learn CV adds each training intercept to its predictions", {
     skip_if_not_installed("L0Learn")
     set.seed(12)

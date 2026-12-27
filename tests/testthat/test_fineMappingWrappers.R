@@ -1939,6 +1939,8 @@ test_that("extractSumstats runs univariate regression, applies x/y scalars", {
     s2 <- pecotmr:::extractSumstats(X, y, yScalar = 2, xScalar = 1)
     expect_equal(s2$betahat, s1$betahat * 2)
     expect_equal(s2$sebetahat, s1$sebetahat * 2)
+    sx <- unname(apply(X, 2, sd))
+    expect_equal(extractSumstats(scale(X), y, xScalar = sx), s1)
 })
 
 # ---- computeCsTable / computeCsTables ----

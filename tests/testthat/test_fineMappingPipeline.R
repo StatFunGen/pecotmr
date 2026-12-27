@@ -4176,6 +4176,8 @@ test_that(".fmBuildMvsusiePriorCv: NULL for no CV; skips NULL fold fits", {
     )
     expect_equal(out[["1"]], "PRIOR")
     expect_null(out[["2"]]) # a NULL fold fit is skipped
+    mvCv$samplePartition <- NULL
+    expect_identical(.fmBuildMvsusiePriorCv(mvCv, NULL, c("c1", "c2")), out)
 })
 
 test_that(".fmFoldFitAt finds a fold's fit by name, else by position", {
@@ -4552,6 +4554,27 @@ test_that(".fmRelabelCs returns non-matching labels unchanged", {
     # as-is; "susie_0" keeps the not-in-CS sentinel; "susie_1" shifts by offset.
     out <- fn(c("susie_1", "nomatch", "susie_0"), offset = 2L)
     expect_equal(out, c("susie_3", "nomatch", "susie_0"))
+})
+
+test_that("SuSiE-inf fold weights retain the infinitesimal effect", {
+    fit <- list(
+        pip = c(1, 0),
+        alpha = matrix(c(1, 0), 1L),
+        mu = matrix(c(1, 0), 1L),
+        theta = c(0.5, -0.5),
+        X_column_scale_factors = c(2, 1)
+    )
+    local_mocked_bindings(
+        .fmFitSusieIndiv = function(...) fit,
+        .package = "pecotmr"
+    )
+    X <- cbind(snp1 = 0:2, snp2 = 2:0)
+    fold <- function() {
+        .fmFoldWeights("susieInf", X, 1:3, 0.95, list(), NULL)
+    }
+    expect_equal(fold()[, 1], c(snp1 = 0.75, snp2 = -0.5))
+    fit$theta <- NULL
+    expect_error(fold(), "required fields: theta")
 })
 
 test_that(".fmWeightsCv and .fmFoldWeights on the mvSuSiE CV path (mocked)", {
@@ -5932,6 +5955,9 @@ test_that("CredibleSetParam validity rejects non-scalar counts and flags", {
     # fails on `coverage` first, and the constructor guards these before
     # validity ever sees them.
     p <- CredibleSetParam()
+    q <- p
+    q@perCsColumns <- "bad"
+    expect_error(validObject(q), "perCsColumns must be one of")
     q <- p
     q@maxNumSingleEffects <- numeric(0)
     expect_error(validObject(q), "maxNumSingleEffects must be a single")

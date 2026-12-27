@@ -36,6 +36,9 @@ test_that("sparsevbWeights is svb.fit's posterior mean, gamma * mu", {
     )
     expect_equal(shifted, as.numeric(slim), tolerance = 1e-6)
     expect_equal(sparsevbWeights(d$X, rep(10, nrow(d$X))), numeric(ncol(d$X)))
+    w <- sparsevbWeights(d$X, rep(10, nrow(d$X)), fitRetention = "slim")
+    expect_equal(as.numeric(w), numeric(ncol(d$X)))
+    expect_equal(attr(w, "fit"), list(intercept = 10, variantIds = colnames(d$X)))
 })
 
 test_that("sparsevbWeights preserves an explicit no-intercept or logistic fit", {

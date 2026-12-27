@@ -1036,6 +1036,7 @@ test_that("TwasWeights: twasWeights extracts the entry for a tuple", {
     expect_equal(methodNames(picked), "enet")
     expect_identical(variantIds(picked), .twrPartsVariantIds(e2))
     expect_equal(unname(weights(picked)), unname(weights(e2)))
+    expect_error(twasWeights(tw, "s1", "c1", "t1", "ridge"), "No entry")
 })
 
 test_that("TwasWeights: rows are picked by window through subsetting", {

@@ -901,6 +901,12 @@ test_that("writeBed rejects something that is not a result collection", {
     expect_error(writeBed(list(), out), "at least one")
 })
 
+test_that("the fsusie BED schema requires retained curves", {
+    row <- .sc_makeFineMappingRow()
+    x <- QtlFineMappingResult("s", "c", "g", "fsusie", list(row))
+    expect_error(writeBed(x, tempfile(), schema = "fsusie"), "functional fields")
+})
+
 test_that("the fsusie schema is still complete when no fsusie rows exist", {
     data(qtlFineMappingExample)
     out <- withr::local_tempfile(fileext = ".bed")

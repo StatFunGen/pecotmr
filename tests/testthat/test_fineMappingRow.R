@@ -73,6 +73,13 @@ test_that("adjustPips weights each effect by its slot weight", {
     )
 })
 
+test_that("a credible set reports the attainable mass after subsetting", {
+    alpha <- matrix(c(0.6, 0.2), 1L)
+    cs <- .adjustPipsCsAtCoverage(alpha, NULL, 0.95)
+    expect_identical(cs$cs, list(L1 = 1:2))
+    expect_equal(cs$coverage, 0.8)
+})
+
 test_that("adjustPips errors when the intersection is empty", {
     vids <- paste0("chr1:", 1:4, ":A:G")
     entry <- .makeAdjustEntry(vids)
@@ -146,6 +153,8 @@ test_that("resolveWeights gives the row's posterior effect by variant_id", {
     wr <- .fmrRowResolveWeights(entry)
     expect_equal(wr$variantIds, paste0("chr1:", 100 * 1:3, ":A:G"))
     expect_equal(wr$weights, rep(0.05, 3))
+    result <- QtlFineMappingResult("s", "c", "g", "susie", list(entry))
+    expect_equal(resolveWeights(result, "s", "c", "g", "susie"), wr)
     expect_equal(length(wr$variantIds), length(wr$weights))
     # empty topLoci -> empty pair
     empty <- FineMappingRow(

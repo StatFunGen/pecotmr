@@ -6105,6 +6105,12 @@ test_that(".fmrAnyCvResult reports whether any row carries cross-validation", {
         entry = list(bare)
     )
     expect_false(pecotmr:::.fmrAnyCvResult(noCv))
+    expect_false(.fmrAnyCvResult(noCv[0]))
+    expect_error(
+        .twasCheckFineMappingMethods("susie", noCv, "QtlDataset", cvFolds = 2),
+        "carries no cross-validation"
+    )
+    expect_equal(.twasFineMappingFitIds(noCv, "S", "C", "T"), list())
     withCv <- QtlFineMappingResult(
         studyName = "S",
         context = "C",
