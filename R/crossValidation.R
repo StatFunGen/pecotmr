@@ -109,27 +109,28 @@ NULL
     if (all(isTest) || !any(isTest)) {
         return(list(preds = list(), fits = list()))
     }
+    trainRows <- !isTest
     if (!is.null(cv$nested)) {
         # Fit all nuisance parameters on the training rows of this split.
         d <- cv$nested
-        if (sum(!isTest) < 2L) {
+        if (sum(trainRows) < 2L) {
             abort("Nested CV needs at least two training samples per split.")
         }
-        X <- .qtlHandleCovariateNa(X, train = !isTest)
-        X <- .cvAdjust(X, d$geno, !isTest)
-        Y <- .cvAdjustY(d, !isTest)
+        X <- .cvImpute(X, trainRows)
+        X <- .cvAdjust(X, d$geno, trainRows)
+        Y <- .cvAdjustY(d, trainRows)
         if (d$scale) {
-            sx <- apply(X[!isTest, , drop = FALSE], 2, sd)
+            sx <- apply(X[trainRows, , drop = FALSE], 2, sd)
             sx[sx < sqrt(.Machine$double.eps)] <- Inf
             X <- sweep(X, 2, sx, "/")
-            sy <- apply(Y[!isTest, , drop = FALSE], 2, sd)
+            sy <- apply(Y[trainRows, , drop = FALSE], 2, sd)
             sy[sy < sqrt(.Machine$double.eps)] <- 1
             Y <- sweep(Y, 2, sy, "/")
         }
     }
-    trainAll <- X[!isTest, , drop = FALSE]
+    trainAll <- X[trainRows, , drop = FALSE]
     Xte <- X[isTest, , drop = FALSE]
-    Ytr <- Y[!isTest, , drop = FALSE]
+    Ytr <- Y[trainRows, , drop = FALSE]
     keep <- .nonzeroVarColumns(trainAll)
     Xtr <- trainAll[, keep, drop = FALSE]
     ff <- cv$fitFold(Xtr, Ytr, j, cv$fitFoldCtx)
@@ -158,39 +159,45 @@ NULL
         se <- .qtlContextSe(cv$data, ctx)
         SummarizedExperiment::assay(se)[id, ids]
     })
-    Y <- do.call(cbind, raw)
+    Y <- exec(cbind, !!!raw)
     if (anyNA(Y)) abort("Nested CV requires complete expression data.")
     if (is.null(dosage)) abort("Nested CV requires unadjusted genotypes.")
     rownames(Y) <- ids
     rp <- cv$residualizationParam
-    designs <- .qtlPhenoDesigns(cv$data, unique(context), rp, defer = TRUE)
+    designs <- .qtlPhenoDesigns(cv$data, unique(context), rp)
     list(
         X = dosage[ids, colnames(X), drop = FALSE],
         Y = Y,
         pheno = designs[context],
-        geno = .qtlGenoDesign(cv$data, unique(context), rp, defer = TRUE),
+        geno = .qtlGenoDesign(cv$data, unique(context), rp),
         scale = .qtlScaleResiduals(rp)
     )
 }
 
-.cvAdjust <- function(Y, C, train, center = TRUE) {
+.cvImpute <- function(x, trainRows) {
+    .qtlMeanImpute(x, .qtlFiniteMeans(x[trainRows, , drop = FALSE]))
+}
+
+.cvAdjust <- function(Y, C, trainRows, center = TRUE) {
     if (is.null(C)) {
         if (!center) return(Y)
-        return(sweep(Y, 2, colMeans(Y[train, , drop = FALSE])))
+        return(sweep(Y, 2, colMeans(Y[trainRows, , drop = FALSE])))
     }
-    C <- .qtlHandleCovariateNa(C[rownames(Y), , drop = FALSE], train = train)
-    D <- cbind(1, sweep(C, 2, colMeans(C[train, , drop = FALSE])))
-    b <- stats::lm.fit(D[train, , drop = FALSE], Y[train, , drop = FALSE])$coefficients
+    C <- .cvImpute(C[rownames(Y), , drop = FALSE], trainRows)
+    D <- cbind(1, sweep(C, 2, colMeans(C[trainRows, , drop = FALSE])))
+    b <- stats::lm.fit(
+        D[trainRows, , drop = FALSE], Y[trainRows, , drop = FALSE]
+    )$coefficients
     b <- as.matrix(b)
     b[is.na(b)] <- 0
     if (!center) b[1L, ] <- 0
     Y - D %*% b
 }
 
-.cvAdjustY <- function(d, train, center = TRUE) {
+.cvAdjustY <- function(d, trainRows, center = TRUE) {
     Y <- d$Y
     for (i in seq_len(ncol(Y))) {
-        Y[, i] <- .cvAdjust(Y[, i, drop = FALSE], d$pheno[[i]], train, center)
+        Y[, i] <- .cvAdjust(Y[, i, drop = FALSE], d$pheno[[i]], trainRows, center)
     }
     Y
 }

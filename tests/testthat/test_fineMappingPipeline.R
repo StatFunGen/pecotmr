@@ -1630,6 +1630,26 @@ test_that("pipCutoffToSkip skips univariate traits without signal", {
     expect_setequal(traitNames(res), "ENSG_B")
 })
 
+test_that("nested CV rejects full-sample preprocessing and multiple studies", {
+    cv <- CrossValidationParam(folds = 3, nested = TRUE)
+    drop <- PhenotypeFilterParam(outlierAction = "drop")
+    pipelines <- list(susie = fineMappingPipeline, lasso = twasWeightsPipeline)
+    for (method in names(pipelines)) {
+        run <- function(data, ...) {
+            pipelines[[method]](
+                data, methods = method, cisWindow = 1000L,
+                crossValidationParam = cv, ...
+            )
+        }
+        expect_error(run(.fmp_qdAB, usePCA = TRUE), "full-sample expression PCs")
+        expect_error(
+            run(.fmp_qdA, phenotypeFilterParam = drop),
+            "unscreened traits|without outlier screening"
+        )
+        expect_error(run(.fmp_msqd), "one QtlDataset at a time")
+    }
+})
+
 test_that("fineMappingPipeline(QtlDataset): CV folds attach a cvResult", {
     skip_if_not_installed("susieR")
     qd <- .fmp_qdA

@@ -413,7 +413,8 @@ test_that(".runJointCell: cross-context TWAS gives per-context weights", {
 
 test_that(".runJointCell: cross-context TWAS attaches per-condition CV", {
     set.seed(4)
-    cell <- .je_synthCell(list(.je_mkGroup("G1")))
+    g <- .je_mkGroup("G1")
+    cell <- .je_synthCell(list(g))
     pipe <- new(
         "TwasJointPipeline",
         config = list(
@@ -446,6 +447,16 @@ test_that(".runJointCell: cross-context TWAS attaches per-condition CV", {
     expect_false(is.null(cv$samplePartition))
     # per-context vector
     expect_false(is.matrix(weights(pecotmr:::.collectionEntry(res, 1L))))
+
+    # Resuming for nested CV requires inner predictions as well.
+    lookup <- function(p) {
+        pecotmr:::.jointTokenCacheLookup(p, "mrmash", .jgConditions(g), res)
+    }
+    expect_length(lookup(pipe), 2L)
+    nested <- CrossValidationParam(folds = 3L, nested = TRUE)
+    expect_null(lookup(new("TwasJointPipeline", config = list(
+        crossValidationParam = nested
+    ))))
 })
 
 test_that(".runJointCell: cross-context TWAS CV-only rows (no full fit)", {
@@ -1356,6 +1367,27 @@ test_that("joint TWAS warns of leakage reusing a full-data mr.mash prior", {
             )
         ),
         "information leakage"
+    )
+})
+
+test_that("nested TWAS refuses priors and estimates learned on the full data", {
+    g <- .je_ensGroup(nCond = 1L)
+    pipe <- new("TwasJointPipeline", config = list(
+        crossValidationParam = CrossValidationParam(
+            folds = 3L, nested = TRUE, fitFullData = FALSE
+        ),
+        estimatePi = TRUE,
+        h2 = list(param = H2EstimateParam())
+    ))
+    expect_error(pecotmr:::.jointGroupH2(g, pipe, "bayesC"), "heritability")
+    expect_error(pecotmr:::fitJointGroup(g, pipe, "bayesC", list()), "fixed pi")
+    prior <- list(dataDrivenPriorMatrices = list(U = diag(2)))
+    expect_error(
+        pecotmr:::fitJointGroup(
+            .je_mkGroup("G1"), pipe, "mrmash",
+            list(methodList = list(mrmash_weights = prior))
+        ),
+        "cannot reuse learned priors"
     )
 })
 
@@ -3436,6 +3468,28 @@ test_that("the CV slicers keep their result two-dimensional", {
     expect_equal(as.vector(row), c(1L, 3L, 5L))
 })
 
+
+test_that("nested TWAS needs each condition's inner fine-mapping predictions", {
+    g <- .je_mkGroup("G1", n = 6L)
+    pipe <- new("TwasJointPipeline", config = list(
+        crossValidationParam = CrossValidationParam(
+            folds = 3L, nested = TRUE, fitFullData = FALSE
+        )
+    ))
+    fm <- list(
+        samplePartition = data.frame(Sample = rownames(.jgY(g)), Fold = rep(1:3, 2)),
+        prediction = list(mvsusie_predicted = .jgY(g))
+    )
+    handoff <- function(cv) {
+        pecotmr:::fitJointGroup(g, pipe, "mvsusie", list(fineMappingCv = cv))
+    }
+    expect_error(handoff(fm), "same CV folds and nested setting")
+    inner <- matrix(seq_len(36L), ncol = 2L)
+    fm$inner <- list(mvsusie_predicted = inner)
+    second <- pecotmr:::.fmSliceCvCondition(fm, 2L)
+    expect_identical(second$inner$mvsusie_predicted, inner[, 2L, drop = FALSE])
+    expect_identical(cvResult(handoff(fm)[[2L]])$inner, inner[, 2L])
+})
 
 test_that("the anchor vector keeps traitPos and region distinct", {
     # Same rows, two anchors that genuinely differ: the supplied trait

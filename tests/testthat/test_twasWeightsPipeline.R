@@ -2138,6 +2138,34 @@ test_that("ensembleWeights omits ensemble_performance (in-sample R^2)", {
     expect_false("ensemble_performance" %in% names(res))
 })
 
+test_that("nested CV requires raw genotypes and complete expression", {
+    se <- .tp_makeSe("ENSG_A")
+    X <- matrix(0, ncol(se), 1L, dimnames = list(colnames(se), "snp"))
+    inputs <- function(dosage) {
+        qd <- QtlDataset("study1", .tp_makeHandle(), list(brain = se))
+        cv <- list(data = qd, nested = TRUE)
+        pecotmr:::.cvNestedData(cv, X, "brain", "ENSG_A", dosage)
+    }
+    expect_error(inputs(NULL), "unadjusted genotypes")
+    SummarizedExperiment::assay(se)[1, 1] <- NA_real_
+    expect_error(inputs(X), "complete expression")
+})
+
+test_that("nested TWAS fits a method without a fine-mapping handoff", {
+    local_mocked_bindings(.handleDosage = .tp_mockExtractor(), .package = "pecotmr")
+    .tp_mockClosedForm()
+    tw <- twasWeightsPipeline(
+        .tp_makeQtlDataset(traits = "ENSG_A"), methods = "lasso",
+        crossValidationParam = CrossValidationParam(folds = 3, nested = TRUE),
+        cisWindow = 1000L, seed = 1L, verbose = 0
+    )
+    cv <- cvResult(twasWeights(
+        tw, "lasso", studyName = "study1", context = "brain", trait = "ENSG_A"
+    ))
+    expect_length(cv$inner, 3 * 40)
+    expect_true(all(is.finite(cv$predictions)))
+})
+
 test_that("TWAS reuses nested SuSiE predictions, including the inner folds", {
     local_mocked_bindings(.handleDosage = .tp_mockExtractor(), .package = "pecotmr")
     qd <- .tp_makeQtlDataset(traits = "ENSG_A")

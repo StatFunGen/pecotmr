@@ -1943,20 +1943,17 @@ setMethod("traitPosition", "QtlDataset", function(x, trait = NULL) {
     list(maf = mafVec, af = afVec, keep = keepVarMask)
 }
 
-# Mean-impute remaining missing dosage cells (per column) so downstream linear
-# algebra is well-defined; MAF was already computed pre-imputation.
-# @noRd
-.qtlMeanImpute <- function(dosage) {
-    if (!anyNA(dosage)) {
-        return(dosage)
-    }
+# For dosages an all-missing column stays NaN. Covariates and CV
+# training splits use zero for a column with no observed values.
+.qtlMeanImpute <- function(dosage, means = colMeans(dosage, na.rm = TRUE)) {
+    if (!anyNA(dosage)) return(dosage)
     naMask <- is.na(dosage)
-    # An all-NA column means NaN either way, matching mean(numeric(0)).
-    means <- colMeans(dosage, na.rm = TRUE)
-    # One fill over the whole matrix instead of a copy per column: dosage is
-    # samples x variants, so rebuilding it column by column is the expensive
-    # way to say this.
     replace(dosage, naMask, means[col(dosage)[naMask]])
+}
+
+.qtlFiniteMeans <- function(x) {
+    means <- colMeans(x, na.rm = TRUE)
+    replace(means, !is.finite(means), 0)
 }
 
 #' @rdname genotypes
@@ -2691,20 +2688,14 @@ setMethod("phenotypeCovariates", "QtlDataset", function(x, context) {
 #     response matrix (G or Y) to the retained samples.
 # Returns the cleaned matrix (fewer rows possible under "drop"), or `C`
 # unchanged when it is NULL or already NA-free.
-.qtlHandleCovariateNa <- function(C, action = c("impute", "drop"), train = TRUE) {
-    action <- arg_match(action)
-    if (is.null(C) || !anyNA(C)) {
-        return(C)
-    }
+.qtlHandleCovariateNa <- function(C, action = NULL) {
+    action <- action %||% "impute"
+    action <- arg_match(action, c("impute", "drop"))
+    if (is.null(C) || !anyNA(C)) return(C)
     if (action == "drop") {
-        keep <- rowSums(is.na(C)) == 0L
-        return(C[keep, , drop = FALSE])
+        return(C[rowSums(is.na(C)) == 0L, , drop = FALSE])
     }
-    naMask <- is.na(C)
-    # colMeans of an all-NA column is NaN, which is the non-finite `else 0`.
-    means <- colMeans(C[train, , drop = FALSE], na.rm = TRUE)
-    filled <- if_else(is.finite(means), means, 0)
-    replace(C, naMask, filled[col(C)[naMask]])
+    .qtlMeanImpute(C, .qtlFiniteMeans(C))
 }
 
 # Intersect a genotype matrix G and covariate design C to their common samples
@@ -2770,6 +2761,7 @@ setMethod("phenotypeCovariates", "QtlDataset", function(x, context) {
         return(G)
     }
     C <- .qtlGenoDesign(x, contexts, residualizationParam)
+    C <- .qtlHandleCovariateNa(C, residualizationParam$covariateNaAction)
     aligned <- .qtlAlignGC(G, C, contexts)
     .qtlResidualizeQr(
         aligned$G,
@@ -2886,6 +2878,10 @@ setMethod(
         abort(msg)
     }
     designs <- .qtlPhenoDesigns(x, contexts, residualizationParam)
+    designs <- map(
+        designs, .qtlHandleCovariateNa,
+        action = residualizationParam$covariateNaAction
+    )
     Yraw <- .qtlResidPhenoY(
         x,
         contexts,
@@ -2925,14 +2921,10 @@ setMethod(
     }
 )
 
-# What a run's designs are built from, resolved once for all of `contexts`:
-# the covariate selections, the inclusion flags and the NA policy.
+# Build raw designs. Ordinary fits handle missing values on the full
+# sample, while CV estimates imputation means within each training split.
 # @noRd
 .qtlDesignSettings <- function(x, contexts, residualizationParam) {
-    # arg_match() reports on its argument by name, so it must be handed a
-    # symbol: resolve the bundle field first, then validate it.
-    covariateNaAction <- residualizationParam$covariateNaAction %||% "impute"
-    covariateNaAction <- arg_match(covariateNaAction, c("impute", "drop"))
     list(
         phenoSelection = .qtlResolvePhenoSelection(
             x,
@@ -2947,25 +2939,12 @@ setMethod(
         # historical default, now expressed as the absence of a value
         # rather than as a formal defaulting to TRUE.
         includePheno = residualizationParam$residualizePhenotype %||% TRUE,
-        includeGeno = residualizationParam$residualizeGenotype %||% TRUE,
-        naAction = covariateNaAction
+        includeGeno = residualizationParam$residualizeGenotype %||% TRUE
     )
 }
 
-# The design of `contexts` under `settings` (.qtlDesignSettings()), with its
-# NA policy applied.
-# @noRd
 .qtlDesignOf <- function(contexts, x, settings) {
-    design <- .qtlBuildResidualizationDesign(
-        x,
-        contexts = contexts,
-        phenoSelection = settings$phenoSelection,
-        genoSelection = settings$genoSelection,
-        includePheno = settings$includePheno,
-        includeGeno = settings$includeGeno
-    )
-    if (is.null(settings$naAction)) return(design)
-    .qtlHandleCovariateNa(design, settings$naAction)
+    exec(.qtlBuildResidualizationDesign, x, contexts, !!!settings)
 }
 
 # The covariate scope of a run on several contexts: the bundle's, else
@@ -2980,9 +2959,8 @@ setMethod(
 # are resolved once for every context, so a list keyed by all of them serves
 # each.
 # @noRd
-.qtlPhenoDesigns <- function(x, contexts, residualizationParam, defer = FALSE) {
+.qtlPhenoDesigns <- function(x, contexts, residualizationParam) {
     settings <- .qtlDesignSettings(x, contexts, residualizationParam)
-    if (defer) settings$naAction <- NULL
     if (identical(.qtlCovariateScope(residualizationParam), "union")) {
         design <- .qtlDesignOf(contexts, x, settings)
         return(set_names(rep(list(design), length(contexts)), contexts))
@@ -2998,9 +2976,8 @@ setMethod(
 # (.qtlSharedCovariates()), which for one context is all of its own; under
 # the "union" scope, the design of them all.
 # @noRd
-.qtlGenoDesign <- function(x, contexts, residualizationParam, defer = FALSE) {
+.qtlGenoDesign <- function(x, contexts, residualizationParam) {
     settings <- .qtlDesignSettings(x, contexts, residualizationParam)
-    if (defer) settings$naAction <- NULL
     if (identical(.qtlCovariateScope(residualizationParam), "union")) {
         return(.qtlDesignOf(contexts, x, settings))
     }

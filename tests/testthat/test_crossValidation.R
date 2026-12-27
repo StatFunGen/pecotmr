@@ -128,12 +128,47 @@ test_that("nested CV estimates nuisance parameters on training rows", {
     adjust <- function(C) pecotmr:::.cvAdjust(xy$Y, C, train, center = FALSE)
     # Missing values use the training mean. The second column is constant
     # in training and cannot contribute an estimated slope.
+    expect_identical(adjust(NULL), xy$Y)
     expect_equal(adjust(C)[!train, ], xy$Y[!train, ])
     expect_equal(adjust(C + 100), adjust(C))
     X <- xy$X
     X[c(1, 7), 1] <- NA
-    imputed <- pecotmr:::.qtlHandleCovariateNa(X, train = train)
+    imputed <- pecotmr:::.cvImpute(X, train)
     expect_equal(unname(imputed[1, 1]), mean(X[train, 1], na.rm = TRUE))
+})
+
+test_that("paired folds need a complete partition and fold-specific fits", {
+    xy <- mkXY(n = 6)
+    sp <- data.frame(Sample = rownames(xy$X), Fold = rep(1:3, 2))
+    run <- function(partition, ...) {
+        cv(
+            xy$X, xy$Y, 3, partition, mockFitFold, ...,
+            nested = list(Y = xy$Y, pheno = list(NULL), scale = FALSE),
+            verbose = 0
+        )
+    }
+    expect_error(run(sp[-1, ]), "complete partition")
+    expect_error(run(sp, fitFoldCtx = list(mvPriorCv = 1:3)), "Single-fold priors")
+    sp$Fold[4] <- 3L
+    expect_error(run(sp), "two training samples")
+})
+
+test_that("nested glmnet stacking is reproducible and requires every inner fold", {
+    xy <- mkXY(n = 75)
+    y <- xy$Y[, 1]
+    d <- list(Y = xy$Y, pheno = list(NULL))
+    sp <- data.frame(Sample = names(y), Fold = rep(1:5, 15))
+    preds <- list(a = as.matrix(y + xy$X[, 1]), b = as.matrix(y + xy$X[, 2]))
+    inner <- map(preds, function(p) rep(p[, 1], 5))
+    run <- function() {
+        coll <- list(partition = sp, preds = preds, inner = inner)
+        pecotmr:::.ensembleNestedCv(coll, d, 0, "glmnet", 1, seed = 15L)
+    }
+    pred <- run()
+    expect_true(all(is.finite(pred)))
+    expect_identical(run(), pred)
+    inner$a <- inner$a[-1L]
+    expect_error(run(), "Missing paired-fold")
 })
 
 test_that("nested CV checks fold assignments before pooling methods", {
@@ -165,6 +200,7 @@ test_that("the CV codec leaves shapes it does not split as they are", {
     old <- qtlFineMappingExample
     attr(old, "cvPartition") <- NULL
     expect_identical(pecotmr:::.cvPartitionDict(old), list())
+    expect_null(pecotmr:::.mdCvPartition(old, list(), 1L))
 })
 
 test_that("input is validated", {
@@ -769,7 +805,8 @@ test_that("a merged row's regions split and join one by one", {
 })
 
 test_that("a payload with no partition is stored as it is", {
-    for (payload in list(NULL, list(rsq = 0.5), list(samplePartition = NULL))) {
+    cases <- list(NULL, list(rsq = 0.5), list(samplePartition = NULL), list(NULL, NULL))
+    for (payload in cases) {
         s <- pecotmr:::.cvSplitPartition(payload)
         expect_identical(s$stored, payload)
         expect_null(s$partition)
