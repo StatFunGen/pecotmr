@@ -7,6 +7,19 @@ template:
  bootstrap: 5
  light-switch: true
  math-rendering: katex
+ includes:
+  head: |
+   <style>
+   .template-article > .row {
+     --vignette-scale: 0.9375;
+     font-size: calc(100% * var(--vignette-scale));
+   }
+   .template-article main h1 { font-size: calc(min(1.375rem + 1.5vw, 2.5rem) * var(--vignette-scale)); }
+   .template-article main h2 { font-size: calc(1.75rem * var(--vignette-scale)); }
+   .template-article main h3, .template-article aside h2 { font-size: calc(1.25rem * var(--vignette-scale)); }
+   .template-article main h4 { font-size: calc(1.1rem * var(--vignette-scale)); }
+   .template-article main :is(h5, h6) { font-size: calc(1rem * var(--vignette-scale)); }
+   </style>
  bslib:
   base_font: { google: "Roboto" }
   heading_font: { google: "Roboto Slab" }
